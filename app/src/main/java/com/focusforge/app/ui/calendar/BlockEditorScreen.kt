@@ -35,10 +35,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Schedule
@@ -119,6 +123,9 @@ fun BlockEditorScreen(
     onOpenCustomCategoryDialog: (Boolean, CustomBlockCategoryEntity?) -> Unit,
     onSaveCustomCategory: (Long, String, String, BlockingProfile, Boolean, Boolean, Boolean) -> Unit,
     onDeleteCustomCategory: (Long) -> Unit,
+    onSaveDraft: () -> Unit = {},
+    onResumeDraft: (com.focusforge.app.data.repository.SavedItemDraft) -> Unit = {},
+    onDeleteDraft: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val isEditingEvent = createKind == CreateItemKind.EVENT && eventState.editingBlockId != 0L
@@ -150,17 +157,29 @@ fun BlockEditorScreen(
                 compactTitle = true,
                 onBackClick = onDismiss,
                 action = {
-                    com.focusforge.app.ui.components.ForgeActionPill(
-                        text = "Save",
-                        isPrimary = true,
-                        onClick = {
-                            when (createKind) {
-                                CreateItemKind.TASK -> onSaveTask()
-                                CreateItemKind.EVENT -> onSaveEvent()
-                                CreateItemKind.ACTIVITY -> onSaveActivity()
-                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isEditingAny) {
+                            com.focusforge.app.ui.components.ForgeActionPill(
+                                text = "Draft",
+                                isPrimary = false,
+                                onClick = onSaveDraft
+                            )
                         }
-                    )
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "Save",
+                            isPrimary = true,
+                            onClick = {
+                                when (createKind) {
+                                    CreateItemKind.TASK -> onSaveTask()
+                                    CreateItemKind.EVENT -> onSaveEvent()
+                                    CreateItemKind.ACTIVITY -> onSaveActivity()
+                                }
+                            }
+                        )
+                    }
                 }
             )
             Column(
@@ -174,6 +193,56 @@ fun BlockEditorScreen(
             Spacer(modifier = Modifier.height(2.dp))
 
             if (!isEditingAny) {
+                val ctx = LocalContext.current
+                val draftRevision by com.focusforge.app.data.repository.ItemDraftStorage.revision.collectAsState()
+                val savedDrafts = remember(draftRevision, createKind) {
+                    com.focusforge.app.data.repository.ItemDraftStorage.listDrafts(ctx, createKind.name)
+                }
+                if (savedDrafts.isNotEmpty()) {
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Saved Drafts (${savedDrafts.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                savedDrafts.forEach { d ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { onResumeDraft(d) },
+                                        label = {
+                                            Text(
+                                                if (d.subtitle.isNotBlank()) "${d.title} • ${d.subtitle}" else d.title,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Delete draft",
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clickable { onDeleteDraft(d.id) }
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -216,6 +285,7 @@ fun BlockEditorScreen(
                     state = taskState,
                     activities = activities,
                     availableBlocks = availableBlocks,
+                    allTasks = allTasks,
                     installedApps = installedApps,
                     appCategories = appCategories,
                     is24HourDevice = is24HourDevice,
@@ -244,52 +314,6 @@ fun BlockEditorScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
-            }
-
-            if (!openedFromQuickAdd && createKind != CreateItemKind.EVENT) {
-                Surface(
-                    tonalElevation = 4.dp,
-                    shadowElevation = 6.dp,
-                    color = MaterialTheme.colorScheme.surface
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.screenPaddingHorizontal, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(0.36f)
-                        ) {
-                            Text("Cancel")
-                        }
-                        Button(
-                            onClick = {
-                                when (createKind) {
-                                    CreateItemKind.TASK -> onSaveTask()
-                                    CreateItemKind.EVENT -> onSaveEvent()
-                                    CreateItemKind.ACTIVITY -> onSaveActivity()
-                                }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = com.focusforge.app.ui.theme.Emerald600),
-                            modifier = Modifier.weight(0.64f)
-                        ) {
-                            Text(
-                                text = when {
-                                    isEditingTask -> "Update Task"
-                                    isEditingActivity -> "Update Activity"
-                                    createKind == CreateItemKind.TASK -> "Save Task"
-                                    else -> "Save Activity"
-                                },
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
             }
         }
     }
@@ -345,6 +369,50 @@ private fun TaskCreationForm(
     }
 
     state.errorMessage?.let { err -> ErrorBanner(err) }
+
+    // Visual Task Cue Preview Card
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = when (state.priority) {
+            TaskPriority.DO_NOW -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+            TaskPriority.PLAN -> com.focusforge.app.ui.theme.Indigo500.copy(alpha = 0.14f)
+            TaskPriority.QUICK -> com.focusforge.app.ui.theme.Amber500.copy(alpha = 0.14f)
+            TaskPriority.LATER -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Flag,
+                contentDescription = null,
+                tint = when (state.priority) {
+                    TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
+                    TaskPriority.PLAN -> com.focusforge.app.ui.theme.Indigo500
+                    TaskPriority.QUICK -> com.focusforge.app.ui.theme.Amber500
+                    TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.objective.ifBlank { "New Task" } +
+                        if (state.groupName.isNotBlank()) " • ${state.groupName}" else "",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${state.priority.shortLabel} (${state.priority.meaning})" +
+                        (state.dueDate?.let { " • Due $it" } ?: " • Inbox"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 
     OutlinedTextField(
         value = state.objective,
@@ -633,6 +701,50 @@ private fun ActivityCreationForm(
     }
 
     state.errorMessage?.let { err -> ErrorBanner(err) }
+
+    // Visual Activity Cue Banner
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (state.goalType == ActivityGoalType.AVOID_ZERO) {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+        } else {
+            com.focusforge.app.ui.theme.Emerald500.copy(alpha = 0.14f)
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (state.goalType == ActivityGoalType.AVOID_ZERO) Icons.Default.Lock else Icons.Default.Bolt,
+                contentDescription = null,
+                tint = if (state.goalType == ActivityGoalType.AVOID_ZERO) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    com.focusforge.app.ui.theme.Emerald500
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.name.ifBlank { "New Activity" },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (state.goalType == ActivityGoalType.AVOID_ZERO) {
+                        "Private Vault Habit • Supports Clean Day, Resisted & Slip logs"
+                    } else {
+                        "${state.focusType.emoji} ${state.focusType.displayName} • Goal: ${state.goalValue} (${state.goalType.name.lowercase().replace('_', ' ')})"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 
     OutlinedTextField(
         value = state.name,
@@ -1000,6 +1112,40 @@ private fun EventCreationForm(
     }
 
     state.errorMessage?.let { err -> ErrorBanner(err) }
+
+    // Visual Time-Block Summary Cue
+    val previewColor = state.blockType.colorToken
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = previewColor.copy(alpha = 0.13f),
+        border = BorderStroke(1.dp, previewColor.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(text = state.blockType.emoji, style = MaterialTheme.typography.titleMedium)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = state.name.ifBlank { state.blockType.displayName },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                val schedTxt = if (state.trackingMode == BlockTrackingMode.WINDOW) {
+                    "${CalendarViewModel.formatMinutes(state.startMinuteOfDay, is24HourDevice)} – ${CalendarViewModel.formatMinutes(state.endMinuteOfDay, is24HourDevice)}"
+                } else {
+                    "${CalendarViewModel.formatMinutes(state.startMinuteOfDay, is24HourDevice)} • ${state.trackingMode.label}"
+                }
+                Text(
+                    text = "$schedTxt • ${state.blockType.displayName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 
     // Pagination indicator: Step 1 (Basics & Category) | Step 2 (Time, Intervals & Policy)
     Row(
@@ -1390,6 +1536,11 @@ private fun EventCreationForm(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            FilterChip(
+                selected = state.allowPartialAndSkip,
+                onClick = { onUpdate { it.copy(allowPartialAndSkip = !it.allowPartialAndSkip) } },
+                label = { Text("Customize: Show Skip & Partial options on this 1-tap block") }
+            )
         }
 
         // Optional Focus / Break Timer Intervals
@@ -1692,6 +1843,28 @@ private fun EventCreationForm(
                             currentOverride = state.overrideDndEnabled,
                             onSelect = { v -> onUpdate { it.copy(overrideDndEnabled = v) } }
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = "Keep policy active even if skipped",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Off by default: skipping this block turns off its app block and shield rules.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = state.enforcePolicyWhenSkipped,
+                                onCheckedChange = { enabled -> onUpdate { it.copy(enforcePolicyWhenSkipped = enabled) } }
+                            )
+                        }
                     }
                 }
             }

@@ -484,6 +484,8 @@ class BackupRestoreManager @Inject constructor(
                             put("reminderSoundMode", b.reminderSoundMode)
                             put("location", b.location)
                             put("trackingMode", b.trackingMode)
+                            put("enforcePolicyWhenSkipped", b.enforcePolicyWhenSkipped)
+                            put("allowPartialAndSkip", b.allowPartialAndSkip)
                             put("uuid", b.uuid)
                             put("deleted", b.deleted)
                         })
@@ -690,6 +692,8 @@ class BackupRestoreManager @Inject constructor(
                         reminderSoundMode = o.optString("reminderSoundMode", "DEFAULT"),
                         location = o.optString("location", ""),
                         trackingMode = o.optString("trackingMode", "WINDOW"),
+                        enforcePolicyWhenSkipped = o.optBoolean("enforcePolicyWhenSkipped", false),
+                        allowPartialAndSkip = o.optBoolean("allowPartialAndSkip", false),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },
                         deleted = o.optBoolean("deleted", false)
                     )

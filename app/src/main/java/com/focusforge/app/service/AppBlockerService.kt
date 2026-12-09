@@ -82,6 +82,11 @@ class AppBlockerService : Service() {
         serviceScope.launch {
             policyStore.policySnapshot.collect { snapshot ->
                 currentPolicy = snapshot
+                com.focusforge.app.data.repository.ShieldBlockDurationTracker.recordPolicyState(
+                    context = applicationContext,
+                    activeProfile = snapshot.activeProfile,
+                    blockedPackages = snapshot.blockedApps
+                )
                 evaluatePollingState()
             }
         }

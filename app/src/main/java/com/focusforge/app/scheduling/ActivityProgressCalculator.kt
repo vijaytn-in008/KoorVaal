@@ -102,7 +102,10 @@ object ActivityProgressCalculator {
             ActivityGoalType.MINUTES_PER_DAY,
             ActivityGoalType.MINUTES_PER_WEEK,
             ActivityGoalType.MINUTES_PER_MONTH -> matching.sumOf { it.minutes ?: 0 }
-            ActivityGoalType.AVOID_ZERO -> matching.count { it.source != ActivityLogSource.RESISTED.name }
+            ActivityGoalType.AVOID_ZERO -> matching.count {
+                it.source != ActivityLogSource.RESISTED.name &&
+                    it.source != ActivityLogSource.CLEAN_DAY.name
+            }
             else -> matching.size
         }
     }
@@ -122,11 +125,27 @@ object ActivityProgressCalculator {
         }
     }
 
+    fun computeCleanDayCount(
+        activity: ActivityEntity,
+        logs: List<ActivityLogEntity>,
+        weekStart: String,
+        weekEnd: String
+    ): Int {
+        return logs.count {
+            !it.deleted &&
+                it.activityId == activity.id &&
+                it.date >= weekStart &&
+                it.date <= weekEnd &&
+                it.source == ActivityLogSource.CLEAN_DAY.name
+        }
+    }
+
     fun computeTotalSlips(activity: ActivityEntity, logs: List<ActivityLogEntity>): Int {
         return logs.count {
             !it.deleted &&
                 it.activityId == activity.id &&
-                it.source != ActivityLogSource.RESISTED.name
+                it.source != ActivityLogSource.RESISTED.name &&
+                it.source != ActivityLogSource.CLEAN_DAY.name
         }
     }
 
@@ -135,6 +154,14 @@ object ActivityProgressCalculator {
             !it.deleted &&
                 it.activityId == activity.id &&
                 it.source == ActivityLogSource.RESISTED.name
+        }
+    }
+
+    fun computeTotalCleanDays(activity: ActivityEntity, logs: List<ActivityLogEntity>): Int {
+        return logs.count {
+            !it.deleted &&
+                it.activityId == activity.id &&
+                it.source == ActivityLogSource.CLEAN_DAY.name
         }
     }
 

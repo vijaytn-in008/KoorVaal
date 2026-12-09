@@ -80,8 +80,10 @@ data class ActivityProgressItem(
     val yesterdayProgress: Int? = null,
     val yesterdayGoalMet: Boolean? = null,
     val resistedCount: Int = 0,
+    val cleanDayCount: Int = 0,
     val totalSlips: Int = 0,
-    val totalResisted: Int = 0
+    val totalResisted: Int = 0,
+    val totalCleanDays: Int = 0
 )
 
 data class TaskDraftState(
@@ -113,6 +115,7 @@ data class TaskDraftState(
     val scheduleAsTimeBlock: Boolean = false,
     val blockStartMinute: Int = 9 * 60,
     val blockEndMinute: Int = 10 * 60,
+    val editingDraftId: String? = null,
     val errorMessage: String? = null
 )
 
@@ -136,6 +139,7 @@ data class ActivityDraftState(
     val selectedDays: Set<Int> = setOf(1, 2, 3, 4, 5),
     val blockStartMinute: Int = 18 * 60,
     val blockEndMinute: Int = 19 * 60,
+    val editingDraftId: String? = null,
     val errorMessage: String? = null
 )
 
@@ -154,6 +158,9 @@ data class BlockEditorState(
     val endMinuteOfDay: Int = 11 * 60,
     val allowOverlap: Boolean = false,
     val trackingMode: com.focusforge.app.data.local.entity.BlockTrackingMode = com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW,
+    val enforcePolicyWhenSkipped: Boolean = false,
+    val allowPartialAndSkip: Boolean = false,
+    val editingDraftId: String? = null,
     val originalCreatedAt: Long = 0L,
     val originalUuid: String = "",
     val activityId: Long? = null,
@@ -206,6 +213,7 @@ data class CalendarUiState(
     val todayBlockRuns: Map<Long, BlockRunEntity> = emptyMap(),
     val allRuns: List<BlockRunEntity> = emptyList(),
     val allSessions: List<com.focusforge.app.data.local.entity.SessionEntity> = emptyList(),
+    val allActivityLogs: List<ActivityLogEntity> = emptyList(),
     val streakSummary: StreakSummary = StreakSummary()
 )
 
@@ -313,16 +321,22 @@ class CalendarViewModel @Inject constructor(
                         resistedCount = if (isBadHabit) {
                             ActivityProgressCalculator.computeResistedCount(activity, logs, pStart, pEnd)
                         } else 0,
+                        cleanDayCount = if (isBadHabit) {
+                            ActivityProgressCalculator.computeCleanDayCount(activity, logs, pStart, pEnd)
+                        } else 0,
                         totalSlips = if (isBadHabit) {
                             ActivityProgressCalculator.computeTotalSlips(activity, logs)
                         } else 0,
                         totalResisted = if (isBadHabit) {
                             ActivityProgressCalculator.computeTotalResisted(activity, logs)
+                        } else 0,
+                        totalCleanDays = if (isBadHabit) {
+                            ActivityProgressCalculator.computeTotalCleanDays(activity, logs)
                         } else 0
                     )
-                }
-            }.collect { items ->
-                _uiState.value = _uiState.value.copy(activityItems = items)
+                } to logs
+            }.collect { (items, logs) ->
+                _uiState.value = _uiState.value.copy(activityItems = items, allActivityLogs = logs)
             }
         }
 
@@ -484,6 +498,8 @@ class CalendarViewModel @Inject constructor(
                 startMinuteOfDay = block.startMinuteOfDay,
                 endMinuteOfDay = block.endMinuteOfDay,
                 trackingMode = tracking,
+                enforcePolicyWhenSkipped = block.enforcePolicyWhenSkipped,
+                allowPartialAndSkip = block.allowPartialAndSkip,
                 originalCreatedAt = block.createdAt,
                 originalUuid = block.uuid,
                 activityId = block.activityId,
@@ -615,6 +631,8 @@ class CalendarViewModel @Inject constructor(
             startMinuteOfDay = e.startMinuteOfDay,
             endMinuteOfDay = effectiveEndMinute,
             trackingMode = e.trackingMode.name,
+            enforcePolicyWhenSkipped = e.enforcePolicyWhenSkipped,
+            allowPartialAndSkip = e.allowPartialAndSkip,
             createdAt = if (e.editingBlockId != 0L && e.originalCreatedAt > 0L) e.originalCreatedAt else System.currentTimeMillis(),
             uuid = if (e.editingBlockId != 0L && e.originalUuid.isNotBlank()) e.originalUuid else java.util.UUID.randomUUID().toString(),
             activityId = actIds.firstOrNull(),
@@ -675,6 +693,7 @@ class CalendarViewModel @Inject constructor(
                     notificationOnly = e.reminderNotificationOnly
                 )
             }
+            e.editingDraftId?.let { com.focusforge.app.data.repository.ItemDraftStorage.deleteDraft(context, it) }
             policyBridge.syncWithCurrentTime()
             _uiState.value = _uiState.value.copy(isEditorOpen = false)
         }
@@ -872,6 +891,7 @@ class CalendarViewModel @Inject constructor(
                     )
                 }
             }
+            t.editingDraftId?.let { com.focusforge.app.data.repository.ItemDraftStorage.deleteDraft(context, it) }
             _uiState.value = _uiState.value.copy(isEditorOpen = false)
         }
     }
@@ -1021,6 +1041,7 @@ class CalendarViewModel @Inject constructor(
                     notificationOnly = a.reminderNotificationOnly
                 )
             }
+            a.editingDraftId?.let { com.focusforge.app.data.repository.ItemDraftStorage.deleteDraft(context, it) }
             _uiState.value = _uiState.value.copy(isEditorOpen = false)
             if (a.goalType == ActivityGoalType.AVOID_ZERO) {
                 android.widget.Toast.makeText(
@@ -1048,12 +1069,20 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
-    fun undoLastActivityLogToday(activity: ActivityEntity, isResisted: Boolean = false) {
+    fun undoLastActivityLogToday(
+        activity: ActivityEntity,
+        isResisted: Boolean = false,
+        exactSource: ActivityLogSource? = null
+    ) {
         val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
         viewModelScope.launch {
             val todayLogs = activityDao.getLogsForActivityOnDate(activity.id, todayKey).filter { log ->
-                if (isResisted) log.source == ActivityLogSource.RESISTED.name
-                else log.source != ActivityLogSource.RESISTED.name
+                when {
+                    exactSource != null -> log.source == exactSource.name
+                    isResisted -> log.source == ActivityLogSource.RESISTED.name
+                    else -> log.source != ActivityLogSource.RESISTED.name &&
+                        log.source != ActivityLogSource.CLEAN_DAY.name
+                }
             }
             val latest = todayLogs.firstOrNull()
             if (latest != null) {
@@ -1114,16 +1143,43 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
-    fun logOneTapStart(block: TimeBlockEntity, dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis())) {
+    fun logOneTapStart(
+        block: TimeBlockEntity,
+        dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+        minuteOfDayOverride: Int? = null
+    ) {
         viewModelScope.launch {
-            policyBridge.logOneTapStart(block, dateKey)
+            val actualMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logOneTapStart(block, dateKey, actualMs)
         }
     }
 
-    fun logOneTapDone(block: TimeBlockEntity, dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis())) {
+    fun logOneTapDone(
+        block: TimeBlockEntity,
+        dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+        minuteOfDayOverride: Int? = null
+    ) {
         viewModelScope.launch {
-            policyBridge.logOneTapDone(block, dateKey)
+            val actualMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logOneTapDone(block, dateKey, actualMs)
         }
+    }
+
+    private fun dateKeyAndMinuteToEpoch(dateKey: String, minuteOfDay: Int): Long {
+        val parts = dateKey.split("-")
+        val cal = Calendar.getInstance()
+        if (parts.size == 3) {
+            cal.set(Calendar.YEAR, parts[0].toIntOrNull() ?: cal.get(Calendar.YEAR))
+            cal.set(Calendar.MONTH, (parts[1].toIntOrNull() ?: 1) - 1)
+            cal.set(Calendar.DAY_OF_MONTH, parts[2].toIntOrNull() ?: cal.get(Calendar.DAY_OF_MONTH))
+        }
+        cal.set(Calendar.HOUR_OF_DAY, (minuteOfDay.coerceIn(0, 1439)) / 60)
+        cal.set(Calendar.MINUTE, (minuteOfDay.coerceIn(0, 1439)) % 60)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
     }
 
     fun logTaskStep(task: TaskEntity) {
@@ -1173,6 +1229,167 @@ class CalendarViewModel @Inject constructor(
                 )
             )
         }
+    }
+
+    fun logActivityCleanDay(activity: ActivityEntity) {
+        viewModelScope.launch {
+            activityDao.insertLog(
+                ActivityLogEntity(
+                    activityId = activity.id,
+                    date = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+                    minutes = null,
+                    source = ActivityLogSource.CLEAN_DAY.name
+                )
+            )
+            com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+        }
+    }
+
+    fun saveCurrentAsDraft() {
+        val state = _uiState.value
+        val draft = when (state.createKind) {
+            CreateItemKind.TASK -> {
+                val t = state.taskDraft
+                val payload = org.json.JSONObject().apply {
+                    put("objective", t.objective)
+                    put("dueDate", t.dueDate ?: "")
+                    put("priority", t.priority.name)
+                    put("groupName", t.groupName)
+                    put("nextSteps", t.nextSteps)
+                    put("location", t.location)
+                    put("focusType", t.focusType.name)
+                }
+                com.focusforge.app.data.repository.ItemDraftStorage.saveDraft(
+                    context = context,
+                    kind = CreateItemKind.TASK.name,
+                    title = t.objective.trim().ifBlank { "Task Draft" },
+                    subtitle = listOfNotNull(
+                        t.priority.shortLabel,
+                        t.groupName.takeIf { it.isNotBlank() }
+                    ).joinToString(" • "),
+                    payload = payload,
+                    existingDraftId = t.editingDraftId
+                )
+            }
+            CreateItemKind.EVENT -> {
+                val e = state.editor
+                val payload = org.json.JSONObject().apply {
+                    put("name", e.name)
+                    put("purpose", e.purpose)
+                    put("location", e.location)
+                    put("blockType", e.blockType.name)
+                    put("trackingMode", e.trackingMode.name)
+                    put("startMinute", e.startMinuteOfDay)
+                    put("endMinute", e.endMinuteOfDay)
+                    put("days", e.selectedDays.joinToString(","))
+                    put("enforcePolicyWhenSkipped", e.enforcePolicyWhenSkipped)
+                    put("allowPartialAndSkip", e.allowPartialAndSkip)
+                }
+                com.focusforge.app.data.repository.ItemDraftStorage.saveDraft(
+                    context = context,
+                    kind = CreateItemKind.EVENT.name,
+                    title = e.name.trim().ifBlank { "Time Block Draft" },
+                    subtitle = "${formatMinutes(e.startMinuteOfDay, state.is24HourDevice)} • ${e.trackingMode.label}",
+                    payload = payload,
+                    existingDraftId = e.editingDraftId
+                )
+            }
+            CreateItemKind.ACTIVITY -> {
+                val a = state.activityDraft
+                val payload = org.json.JSONObject().apply {
+                    put("name", a.name)
+                    put("goalType", a.goalType.name)
+                    put("goalValue", a.goalValue)
+                    put("location", a.location)
+                    put("nextSteps", a.nextSteps)
+                    put("focusType", a.focusType.name)
+                }
+                com.focusforge.app.data.repository.ItemDraftStorage.saveDraft(
+                    context = context,
+                    kind = CreateItemKind.ACTIVITY.name,
+                    title = a.name.trim().ifBlank { "Activity Draft" },
+                    subtitle = "${a.goalType.name} (${a.goalValue})",
+                    payload = payload,
+                    existingDraftId = a.editingDraftId
+                )
+            }
+        }
+        android.widget.Toast.makeText(context, "Saved draft: ${draft.title}", android.widget.Toast.LENGTH_SHORT).show()
+        closeEditor()
+    }
+
+    fun resumeDraft(draft: com.focusforge.app.data.repository.SavedItemDraft) {
+        val obj = try {
+            org.json.JSONObject(draft.payloadJson)
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+        when (draft.kind) {
+            CreateItemKind.TASK.name -> {
+                val pri = com.focusforge.app.data.local.entity.TaskPriority.fromStringOrDefault(obj.optString("priority"))
+                val ft = BlockType.fromStringOrDefault(obj.optString("focusType", BlockType.DEEP_WORK.name))
+                _uiState.value = _uiState.value.copy(
+                    createKind = CreateItemKind.TASK,
+                    taskDraft = TaskDraftState(
+                        objective = obj.optString("objective", ""),
+                        dueDate = obj.optString("dueDate", "").takeIf { it.isNotBlank() },
+                        priority = pri,
+                        groupName = obj.optString("groupName", ""),
+                        nextSteps = obj.optString("nextSteps", ""),
+                        location = obj.optString("location", ""),
+                        focusType = ft,
+                        editingDraftId = draft.id
+                    )
+                )
+            }
+            CreateItemKind.EVENT.name -> {
+                val bt = BlockType.fromStringOrDefault(obj.optString("blockType", BlockType.DEEP_WORK.name))
+                val tm = com.focusforge.app.data.local.entity.BlockTrackingMode.entries
+                    .firstOrNull { it.name == obj.optString("trackingMode") }
+                    ?: com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW
+                val parsedDays = obj.optString("days", "1,2,3,4,5").split(",")
+                    .mapNotNull { it.trim().toIntOrNull() }
+                    .toSet()
+                _uiState.value = _uiState.value.copy(
+                    createKind = CreateItemKind.EVENT,
+                    editor = BlockEditorState(
+                        name = obj.optString("name", ""),
+                        purpose = obj.optString("purpose", ""),
+                        location = obj.optString("location", ""),
+                        blockType = bt,
+                        focusType = bt,
+                        trackingMode = tm,
+                        startMinuteOfDay = obj.optInt("startMinute", 9 * 60),
+                        endMinuteOfDay = obj.optInt("endMinute", 11 * 60),
+                        selectedDays = parsedDays,
+                        enforcePolicyWhenSkipped = obj.optBoolean("enforcePolicyWhenSkipped", false),
+                        allowPartialAndSkip = obj.optBoolean("allowPartialAndSkip", false),
+                        editingDraftId = draft.id
+                    )
+                )
+            }
+            CreateItemKind.ACTIVITY.name -> {
+                val gt = ActivityGoalType.entries.firstOrNull { it.name == obj.optString("goalType") }
+                    ?: ActivityGoalType.TIMES_PER_WEEK
+                val ft = BlockType.fromStringOrDefault(obj.optString("focusType", BlockType.DEEP_WORK.name))
+                _uiState.value = _uiState.value.copy(
+                    createKind = CreateItemKind.ACTIVITY,
+                    activityDraft = ActivityDraftState(
+                        name = obj.optString("name", ""),
+                        goalType = gt,
+                        goalValue = obj.optInt("goalValue", 3),
+                        location = obj.optString("location", ""),
+                        nextSteps = obj.optString("nextSteps", ""),
+                        focusType = ft,
+                        editingDraftId = draft.id
+                    )
+                )
+            }
+        }
+    }
+
+    fun deleteDraft(draftId: String) {
+        com.focusforge.app.data.repository.ItemDraftStorage.deleteDraft(context, draftId)
     }
 
     fun chooseNextGoal(activity: ActivityEntity, weekStart: String, nextGoal: Int) {

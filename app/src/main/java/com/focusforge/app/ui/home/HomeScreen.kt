@@ -1276,14 +1276,30 @@ fun HomeScreen(
             }
         }
 
+        val timeframeBlockLabels = when (shareOptions.timeframe) {
+            ShareTimeframe.TODAY -> uiState.completedBlockLabelsToday
+            ShareTimeframe.WEEK_7 -> uiState.completedBlockLabels7d
+        }
+        val timeframeTasks = when (shareOptions.timeframe) {
+            ShareTimeframe.TODAY -> uiState.completedTaskTitles
+            ShareTimeframe.WEEK_7 -> uiState.completedTaskTitles7d
+        }
+        val timeframeActivities = when (shareOptions.timeframe) {
+            ShareTimeframe.TODAY -> uiState.activeActivityNames
+            ShareTimeframe.WEEK_7 -> uiState.activeActivityNames7d
+        }
+
         var selectedSessionIds by remember(shareOptions.timeframe, timeframeSessions) {
             mutableStateOf(timeframeSessions.map { it.id }.toSet())
         }
-        var selectedTaskTitles by remember(uiState.completedTaskTitles) {
-            mutableStateOf(uiState.completedTaskTitles.toSet())
+        var selectedBlockLabels by remember(shareOptions.timeframe, timeframeBlockLabels) {
+            mutableStateOf(timeframeBlockLabels.toSet())
         }
-        var selectedActivityNames by remember(uiState.activeActivityNames) {
-            mutableStateOf(uiState.activeActivityNames.toSet())
+        var selectedTaskTitles by remember(shareOptions.timeframe, timeframeTasks) {
+            mutableStateOf(timeframeTasks.toSet())
+        }
+        var selectedActivityNames by remember(shareOptions.timeframe, timeframeActivities) {
+            mutableStateOf(timeframeActivities.toSet())
         }
         var selectedNotDoneBlocks by remember(uiState.notDoneBlockLabelsToday) {
             mutableStateOf(uiState.notDoneBlockLabelsToday.toSet())
@@ -1352,8 +1368,9 @@ fun HomeScreen(
         }
 
         val selectedSessions = timeframeSessions.filter { it.id in selectedSessionIds }
-        val filteredTaskTitles = uiState.completedTaskTitles.filter { it in selectedTaskTitles }
-        val filteredActivityNames = uiState.activeActivityNames.filter { it in selectedActivityNames }
+        val filteredBlockLabels = timeframeBlockLabels.filter { it in selectedBlockLabels }
+        val filteredTaskTitles = timeframeTasks.filter { it in selectedTaskTitles }
+        val filteredActivityNames = timeframeActivities.filter { it in selectedActivityNames }
         val filteredNotDoneBlocks = if (shareOptions.includeNotDone) {
             uiState.notDoneBlockLabelsToday.filter { it in selectedNotDoneBlocks }
         } else emptyList()
@@ -1368,7 +1385,9 @@ fun HomeScreen(
                 .filter { it.id in selectedBadActivityIds }
                 .map { item ->
                     val isClean = item.slipsToday == 0
-                    val text = if (isClean) {
+                    val text = if (item.cleanDaysToday > 0 && isClean) {
+                        "${item.name}: Clean Day ✓ (${item.resistedToday} resisted)"
+                    } else if (isClean) {
                         "${item.name}: Clean (${item.resistedToday} resisted)"
                     } else {
                         "${item.name}: ${item.slipsToday} slip(s), ${item.resistedToday} resisted"
@@ -1403,6 +1422,7 @@ fun HomeScreen(
             backgroundPhoto,
             uiState.streakSummary,
             completedBlocksForTimeframe,
+            filteredBlockLabels,
             filteredTaskTitles,
             filteredActivityNames,
             filteredNotDoneBlocks,
@@ -1424,6 +1444,7 @@ fun HomeScreen(
                 currentStreakDays = uiState.streakSummary.currentStreakDays,
                 longestStreakDays = uiState.streakSummary.longestStreakDays,
                 completedBlocksCount = completedBlocksForTimeframe,
+                completedBlockLabels = filteredBlockLabels,
                 completedTaskTitles = filteredTaskTitles,
                 activeActivityNames = filteredActivityNames,
                 notDoneBlockLabels = filteredNotDoneBlocks,
@@ -1444,6 +1465,7 @@ fun HomeScreen(
             selectedSessions,
             uiState.streakSummary,
             completedBlocksForTimeframe,
+            filteredBlockLabels,
             filteredTaskTitles,
             filteredActivityNames,
             filteredNotDoneBlocks,
@@ -1465,6 +1487,7 @@ fun HomeScreen(
                 currentStreakDays = uiState.streakSummary.currentStreakDays,
                 longestStreakDays = uiState.streakSummary.longestStreakDays,
                 completedBlocksCount = completedBlocksForTimeframe,
+                completedBlockLabels = filteredBlockLabels,
                 completedTaskTitles = filteredTaskTitles,
                 activeActivityNames = filteredActivityNames,
                 notDoneBlockLabels = filteredNotDoneBlocks,
@@ -1957,9 +1980,13 @@ fun HomeScreen(
                         }
                     }
 
-                    if (shareOptions.showTasks && uiState.completedTaskTitles.isNotEmpty()) {
+                    if (shareOptions.showTasks && timeframeTasks.isNotEmpty()) {
                         Text(
-                            text = "Select completed tasks to share",
+                            text = if (shareOptions.timeframe == ShareTimeframe.TODAY) {
+                                "Select tasks logged today"
+                            } else {
+                                "Select tasks logged (7 days)"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1970,7 +1997,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            uiState.completedTaskTitles.take(10).forEach { taskTitle ->
+                            timeframeTasks.take(10).forEach { taskTitle ->
                                 val isIncluded = taskTitle in selectedTaskTitles
                                 FilterChip(
                                     selected = isIncluded,
@@ -1984,9 +2011,13 @@ fun HomeScreen(
                         }
                     }
 
-                    if (shareOptions.showActivities && uiState.activeActivityNames.isNotEmpty()) {
+                    if (shareOptions.showTimeBlocks && timeframeBlockLabels.isNotEmpty()) {
                         Text(
-                            text = "Select activities to share",
+                            text = if (shareOptions.timeframe == ShareTimeframe.TODAY) {
+                                "Select time blocks logged today"
+                            } else {
+                                "Select time blocks logged (7 days)"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1997,7 +2028,38 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            uiState.activeActivityNames.take(10).forEach { actName ->
+                            timeframeBlockLabels.take(10).forEach { blkLabel ->
+                                val isIncluded = blkLabel in selectedBlockLabels
+                                FilterChip(
+                                    selected = isIncluded,
+                                    onClick = {
+                                        selectedBlockLabels = if (isIncluded) selectedBlockLabels - blkLabel else selectedBlockLabels + blkLabel
+                                    },
+                                    label = { Text("⏱ $blkLabel", maxLines = 1) },
+                                    colors = chipColors
+                                )
+                            }
+                        }
+                    }
+
+                    if (shareOptions.showActivities && timeframeActivities.isNotEmpty()) {
+                        Text(
+                            text = if (shareOptions.timeframe == ShareTimeframe.TODAY) {
+                                "Select activities logged today"
+                            } else {
+                                "Select activities logged (7 days)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            timeframeActivities.take(10).forEach { actName ->
                                 val isIncluded = actName in selectedActivityNames
                                 FilterChip(
                                     selected = isIncluded,
@@ -2189,6 +2251,111 @@ fun HomeScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    // Monthly & Yearly Accountability PDF Export Card
+                    var pdfOptions by remember { mutableStateOf(com.focusforge.app.util.PdfReportOptions()) }
+                    ForgeCard(
+                        level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Accountability PDF Reports",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Choose what to include for your accountability partner:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = pdfOptions.includeTimeBlocks,
+                                    onClick = { pdfOptions = pdfOptions.copy(includeTimeBlocks = !pdfOptions.includeTimeBlocks) },
+                                    label = { Text("Time Blocks") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.includeTasks,
+                                    onClick = { pdfOptions = pdfOptions.copy(includeTasks = !pdfOptions.includeTasks) },
+                                    label = { Text("Tasks") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.includeActivities,
+                                    onClick = { pdfOptions = pdfOptions.copy(includeActivities = !pdfOptions.includeActivities) },
+                                    label = { Text("Activities") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.includeScreenTime,
+                                    onClick = { pdfOptions = pdfOptions.copy(includeScreenTime = !pdfOptions.includeScreenTime) },
+                                    label = { Text("Screen Time") },
+                                    colors = chipColors
+                                )
+                                if (privateHabitsUnlocked) {
+                                    FilterChip(
+                                        selected = pdfOptions.includeBadActivities,
+                                        onClick = { pdfOptions = pdfOptions.copy(includeBadActivities = !pdfOptions.includeBadActivities) },
+                                        label = { Text("Private Habits") },
+                                        colors = chipColors
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    enabled = uiState.hasUsedOverMonths,
+                                    onClick = {
+                                        viewModel.exportAccountabilityPdf(
+                                            options = pdfOptions.copy(
+                                                period = com.focusforge.app.util.PdfReportPeriod.MONTHLY,
+                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
+                                            ),
+                                            selectedBadIds = selectedBadActivityIds
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(if (uiState.hasUsedOverMonths) "Monthly PDF" else "Monthly (${uiState.usageSpanDays}/28d)")
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.exportAccountabilityPdf(
+                                            options = pdfOptions.copy(
+                                                period = com.focusforge.app.util.PdfReportPeriod.YEARLY,
+                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
+                                            ),
+                                            selectedBadIds = selectedBadActivityIds
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Yearly PDF")
+                                }
+                            }
+                            if (!uiState.hasUsedOverMonths) {
+                                Text(
+                                    text = "Monthly PDF unlocks once usage spans across multiple weeks/months.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }

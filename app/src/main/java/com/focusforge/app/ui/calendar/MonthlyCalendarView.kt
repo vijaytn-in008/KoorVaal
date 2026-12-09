@@ -82,11 +82,13 @@ fun MonthlyCalendarView(
     onBlockClick: (TimeBlockEntity) -> Unit,
     onAddBlockForDay: (Int) -> Unit = {},
     onSetBlockStatusForDate: (TimeBlockEntity, String, BlockAttendance) -> Unit = { _, _, _ -> },
-    onLogOneTapStart: (TimeBlockEntity, String) -> Unit = { _, _ -> },
-    onLogOneTapDone: (TimeBlockEntity, String) -> Unit = { _, _ -> },
+    onLogOneTapStart: (TimeBlockEntity, String, Int?) -> Unit = { _, _, _ -> },
+    onLogOneTapDone: (TimeBlockEntity, String, Int?) -> Unit = { _, _, _ -> },
+    onStartTimerForBlock: (TimeBlockEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var monthOffset by remember { mutableIntStateOf(0) }
+    var actualTimePickerTarget by remember { mutableStateOf<Pair<TimeBlockEntity, Boolean>?>(null) } // Boolean = isDoneMode
     val occurrenceEngine = remember { OccurrenceEngine() }
     val skipRevision by SkippedBlockStorage.revision.collectAsState()
     val runsByBlockDate = remember(allRuns) {
@@ -138,6 +140,21 @@ fun MonthlyCalendarView(
         } else {
             blocksForDay(selectedCell.isoDayOfWeek, selectedDateKey)
         }
+    }
+    actualTimePickerTarget?.let { (targetBlock, isDoneMode) ->
+        TimePickerDialog(
+            title = if (isDoneMode) "Log Actual Done Time" else "Log Actual Start Time",
+            initialMinuteOfDay = targetBlock.startMinuteOfDay,
+            onConfirm = { mins ->
+                actualTimePickerTarget = null
+                if (isDoneMode) {
+                    onLogOneTapDone(targetBlock, selectedDateKey, mins)
+                } else {
+                    onLogOneTapStart(targetBlock, selectedDateKey, mins)
+                }
+            },
+            onDismiss = { actualTimePickerTarget = null }
+        )
     }
     val isSelectedDaySkipped = remember(selectedDateKey, skipRevision) {
         SkippedBlockStorage.isDaySkipped(ctx, selectedDateKey)
@@ -507,19 +524,65 @@ fun MonthlyCalendarView(
                                     BlockTrackingMode.START_ONLY -> {
                                         val started = run != null && run.startedAt > 0L
                                         MonthlyActionPill(
-                                            label = if (started) "Update Start Time" else "Log Start Time",
+                                            label = if (started) "Started Today • Now" else "Tap Start Now",
                                             selected = started,
                                             accent = Color(0xFFF59E0B),
-                                            onClick = { onLogOneTapStart(block, selectedDateKey) }
+                                            onClick = { onLogOneTapStart(block, selectedDateKey, null) }
                                         )
+                                        MonthlyActionPill(
+                                            label = "Pick Actual Time",
+                                            selected = false,
+                                            accent = MaterialTheme.colorScheme.primary,
+                                            onClick = { actualTimePickerTarget = block to false }
+                                        )
+                                        MonthlyActionPill(
+                                            label = "▶ Timer",
+                                            selected = isActive,
+                                            accent = type.colorToken,
+                                            onClick = { onStartTimerForBlock(block) }
+                                        )
+                                        if (block.allowPartialAndSkip) {
+                                            MonthlyActionPill(
+                                                label = "Skipped",
+                                                selected = isBlkSkipped,
+                                                accent = MaterialTheme.colorScheme.error,
+                                                onClick = { SkippedBlockStorage.toggleSkipForDate(ctx, block.id, selectedDateKey) }
+                                            )
+                                        }
                                     }
                                     BlockTrackingMode.DONE_ONLY -> {
                                         MonthlyActionPill(
-                                            label = if (run?.endedAt != null) "Logged Today • Tap to Undo" else "Tap Done Now",
+                                            label = if (run?.endedAt != null) "Done Today • Re-log" else "Tap Done Now",
                                             selected = run?.endedAt != null,
                                             accent = Emerald500,
-                                            onClick = { onLogOneTapDone(block, selectedDateKey) }
+                                            onClick = { onLogOneTapDone(block, selectedDateKey, null) }
                                         )
+                                        MonthlyActionPill(
+                                            label = "Pick Actual Time",
+                                            selected = false,
+                                            accent = MaterialTheme.colorScheme.primary,
+                                            onClick = { actualTimePickerTarget = block to true }
+                                        )
+                                        MonthlyActionPill(
+                                            label = "▶ Timer",
+                                            selected = isActive,
+                                            accent = type.colorToken,
+                                            onClick = { onStartTimerForBlock(block) }
+                                        )
+                                        if (block.allowPartialAndSkip) {
+                                            MonthlyActionPill(
+                                                label = "Partial",
+                                                selected = attendance == BlockAttendance.PARTLY && !isBlkSkipped,
+                                                accent = Color(0xFFF59E0B),
+                                                onClick = { onSetBlockStatusForDate(block, selectedDateKey, BlockAttendance.PARTLY) }
+                                            )
+                                            MonthlyActionPill(
+                                                label = "Skipped",
+                                                selected = isBlkSkipped,
+                                                accent = MaterialTheme.colorScheme.error,
+                                                onClick = { SkippedBlockStorage.toggleSkipForDate(ctx, block.id, selectedDateKey) }
+                                            )
+                                        }
                                     }
                                     BlockTrackingMode.WINDOW -> {
                                         MonthlyActionPill(

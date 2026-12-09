@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.focusforge.app.data.local.dao.ActivityDao
 import com.focusforge.app.data.local.dao.BlockRunDao
 import com.focusforge.app.data.local.dao.TaskDao
+import com.focusforge.app.data.local.entity.ActivityGoalType
+import com.focusforge.app.data.local.entity.ActivityLogSource
+import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.data.model.BlockingProfile
 import com.focusforge.app.data.model.Session
@@ -13,18 +16,29 @@ import com.focusforge.app.data.repository.BlockedAppRepository
 import com.focusforge.app.data.repository.PolicyStore
 import com.focusforge.app.data.repository.ScreenTimeRepository
 import com.focusforge.app.data.repository.SessionRepository
+import com.focusforge.app.data.repository.ShieldBlockDurationTracker
 import com.focusforge.app.data.repository.UserPreferencesRepository
 import com.focusforge.app.enforcement.DnsVpnService
+import com.focusforge.app.scheduling.ActivityProgressCalculator
+import com.focusforge.app.scheduling.BlockType
+import com.focusforge.app.scheduling.OccurrenceEngine
 import com.focusforge.app.scheduling.PolicyBridge
 import com.focusforge.app.scheduling.ResolvedBlock
+import com.focusforge.app.scheduling.SkippedBlockStorage
 import com.focusforge.app.scheduling.StreakCalculator
 import com.focusforge.app.scheduling.StreakSummary
 import com.focusforge.app.service.AppBlockerService
+import com.focusforge.app.util.PdfReportExporter
+import com.focusforge.app.util.PdfReportOptions
+import com.focusforge.app.util.PdfReportPayload
+import com.focusforge.app.util.PdfReportPeriod
+import com.focusforge.app.util.TimeUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -63,8 +77,10 @@ data class BadActivityShareItem(
     val name: String,
     val slipsToday: Int,
     val resistedToday: Int,
+    val cleanDaysToday: Int = 0,
     val totalSlips: Int,
-    val totalResisted: Int
+    val totalResisted: Int,
+    val totalCleanDays: Int = 0
 )
 
 data class HomeUiState(
@@ -100,12 +116,18 @@ data class HomeUiState(
     val completedBlocksToday: Int = 0,
     val completedBlocks7d: Int = 0,
     val completedBlocks30d: Int = 0,
+    val completedBlockLabelsToday: List<String> = emptyList(),
+    val completedBlockLabels7d: List<String> = emptyList(),
     val completedTaskTitles: List<String> = emptyList(),
+    val completedTaskTitles7d: List<String> = emptyList(),
     val activeActivityNames: List<String> = emptyList(),
+    val activeActivityNames7d: List<String> = emptyList(),
     val notDoneBlockLabelsToday: List<String> = emptyList(),
     val notDoneTaskTitles: List<String> = emptyList(),
     val notDoneActivityLabels: List<String> = emptyList(),
     val badActivityShareItems: List<BadActivityShareItem> = emptyList(),
+    val hasUsedOverMonths: Boolean = false,
+    val usageSpanDays: Int = 0,
     val quickTapActivities: List<QuickTapActivityStat> = emptyList(),
     val weekCompletedIsoDays: Set<Int> = emptySet(),
     val totalFocusHours: Double = 0.0,
@@ -124,14 +146,14 @@ data class HomeUiState(
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
-    sessionRepository: SessionRepository,
+    private val sessionRepository: SessionRepository,
     private val blockedAppRepository: BlockedAppRepository,
     private val screenTimeRepository: ScreenTimeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
     private val policyStore: PolicyStore,
     policyBridge: PolicyBridge,
-    blockRunDao: BlockRunDao,
-    taskDao: TaskDao,
+    private val blockRunDao: BlockRunDao,
+    private val taskDao: TaskDao,
     private val activityDao: ActivityDao,
     private val timeBlockDao: com.focusforge.app.data.local.dao.TimeBlockDao,
     private val backupRestoreManager: com.focusforge.app.data.repository.BackupRestoreManager
@@ -315,52 +337,95 @@ class HomeViewModel @Inject constructor(
         }
         val weekCutoffStr = dateFmt.format(Date(sevenDaysCutoff))
         val monthCutoffStr = dateFmt.format(Date(thirtyDaysAgoMillis))
-        val attendedRuns = runs.filter {
-            !it.deleted &&
-                it.attendance != "NOT_ATTENDED" &&
-                (it.attendance == "ATTENDED" || it.attendance == "PARTLY" || it.endedAt != null)
+        val blockById = allBlocks.associateBy { it.id }
+        val loggedRuns = runs.filter {
+            !it.deleted && (
+                it.attendance == BlockAttendance.ATTENDED.name ||
+                    it.attendance == BlockAttendance.PARTLY.name ||
+                    it.endedAt != null ||
+                    it.startedAt > 0L
+                )
         }
-        val blocksToday = attendedRuns.count { it.date == todayStr }
-        val blocks7d = attendedRuns.count { it.date >= weekCutoffStr }
-        val blocks30d = attendedRuns.count { it.date >= monthCutoffStr }
-        val doneTasks = tasks.filter { !it.deleted && it.status == TaskStatus.DONE.name }.map { it.title }
-        val openTasks = tasks.filter {
-            !it.deleted && it.status != TaskStatus.DONE.name &&
-                (it.dueDate == null || it.dueDate <= todayStr)
+        val runsToday = loggedRuns.filter { it.date == todayStr }
+        val runs7d = loggedRuns.filter { it.date >= weekCutoffStr }
+        val blocksToday = runsToday.size
+        val blocks7d = runs7d.size
+        val blocks30d = loggedRuns.count { it.date >= monthCutoffStr }
+        val completedBlockLabelsToday = runsToday.mapNotNull { r -> blockById[r.blockId]?.name }.distinct()
+        val completedBlockLabels7d = runs7d.mapNotNull { r -> blockById[r.blockId]?.name }.distinct()
+
+        // Strictly ONLY tasks completed or step-logged ON todayStr (or in 7d window for weekly)
+        val doneTasksToday = tasks.filter { task ->
+            if (task.deleted) return@filter false
+            val doneToday = task.status == TaskStatus.DONE.name &&
+                task.doneAt != null &&
+                ActivityProgressCalculator.dateKey(task.doneAt) == todayStr
+            val steppedToday = task.lastLoggedAt != null &&
+                ActivityProgressCalculator.dateKey(task.lastLoggedAt) == todayStr
+            doneToday || steppedToday
+        }.map { task ->
+            if (task.status == TaskStatus.DONE.name) task.title else "${task.title} (+${task.checkInCount} step)"
+        }
+        val doneTasks7d = tasks.filter { task ->
+            if (task.deleted) return@filter false
+            val doneInWeek = task.status == TaskStatus.DONE.name &&
+                task.doneAt != null &&
+                task.doneAt >= sevenDaysCutoff
+            val steppedInWeek = task.lastLoggedAt != null && task.lastLoggedAt >= sevenDaysCutoff
+            doneInWeek || steppedInWeek
         }.map { it.title }
-        val activityNames = activities
-            .filter { !it.deleted && !it.archived && it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name }
+
+        // Only open tasks explicitly due TODAY (not old backlog/inbox clutter)
+        val openTasksToday = tasks.filter {
+            !it.deleted && it.status != TaskStatus.DONE.name && it.dueDate == todayStr
+        }.map { it.title }
+
+        // Strictly ONLY non-private activities logged ON todayStr (or in 7d for weekly)
+        val todayLoggedActIds = activityLogs
+            .filter { !it.deleted && it.date == todayStr && it.source != ActivityLogSource.RESISTED.name }
+            .map { it.activityId }
+            .toSet()
+        val weekLoggedActIds = activityLogs
+            .filter { !it.deleted && it.date >= weekCutoffStr && it.source != ActivityLogSource.RESISTED.name }
+            .map { it.activityId }
+            .toSet()
+        val activityNamesToday = activities
+            .filter { !it.deleted && !it.archived && it.goalType != ActivityGoalType.AVOID_ZERO.name && it.id in todayLoggedActIds }
+            .map { it.name }
+        val activityNames7d = activities
+            .filter { !it.deleted && !it.archived && it.goalType != ActivityGoalType.AVOID_ZERO.name && it.id in weekLoggedActIds }
             .map { it.name }
 
         val nowMs = System.currentTimeMillis()
-        val todayIso = com.focusforge.app.scheduling.OccurrenceEngine.calendarDayToIso(
+        val todayIso = OccurrenceEngine.calendarDayToIso(
             Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.DAY_OF_WEEK)
         )
-        val todayBlocks = com.focusforge.app.scheduling.OccurrenceEngine().blocksForDay(allBlocks, todayIso, todayStr)
+        val todayBlocks = OccurrenceEngine().blocksForDay(allBlocks, todayIso, todayStr)
             .filter {
-                val t = com.focusforge.app.scheduling.BlockType.fromStringOrDefault(it.blockType)
-                it.isEnabled && t != com.focusforge.app.scheduling.BlockType.BREAK &&
-                    t != com.focusforge.app.scheduling.BlockType.SHORT_BREAK &&
-                    t != com.focusforge.app.scheduling.BlockType.SLEEP
+                val t = BlockType.fromStringOrDefault(it.blockType)
+                it.isEnabled && t != BlockType.BREAK &&
+                    t != BlockType.SHORT_BREAK &&
+                    t != BlockType.SLEEP
             }
         val todayRunByBlockId = runs.filter { !it.deleted && it.date == todayStr }.associateBy { it.blockId }
         val notDoneBlocks = todayBlocks.mapNotNull { blk ->
-            val skipped = com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(appContext, blk.id, todayStr)
+            val skipped = SkippedBlockStorage.isSkippedOnDate(appContext, blk.id, todayStr)
             val run = todayRunByBlockId[blk.id]
             when {
                 skipped -> "${blk.name} (Skipped)"
-                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED.name -> null
-                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.PARTLY.name -> "${blk.name} (Partial)"
-                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED.name -> "${blk.name} (Not Done)"
+                run?.attendance == BlockAttendance.ATTENDED.name || run?.endedAt != null -> null
+                run?.attendance == BlockAttendance.PARTLY.name -> "${blk.name} (Partial)"
+                run?.attendance == BlockAttendance.NOT_ATTENDED.name -> "${blk.name} (Not Done)"
                 else -> "${blk.name} (Pending)"
             }
         }
 
         val notDoneActivities = activities.filter {
-            !it.deleted && !it.archived && it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+            !it.deleted && !it.archived && it.goalType != ActivityGoalType.AVOID_ZERO.name &&
+                (it.goalType.endsWith("_DAY") || it.id in todayLoggedActIds)
         }.mapNotNull { act ->
-            val (pStart, pEnd, periodLbl) = com.focusforge.app.scheduling.ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
-            val prog = com.focusforge.app.scheduling.ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd)
+            val (pStart, pEnd, periodLbl) = ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
+            val prog = ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd)
             val goal = act.goalValue ?: 0
             val isMin = act.goalType.startsWith("MINUTES_")
             val unitSuffix = if (isMin) "m" else ""
@@ -372,21 +437,42 @@ class HomeViewModel @Inject constructor(
         }
 
         val badShareItems = activities.filter {
-            !it.deleted && !it.archived && it.goalType == com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+            !it.deleted && !it.archived && it.goalType == ActivityGoalType.AVOID_ZERO.name
         }.map { act ->
-            val (pStart, pEnd, _) = com.focusforge.app.scheduling.ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
+            val (pStart, pEnd, _) = ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
             BadActivityShareItem(
                 id = act.id,
                 name = act.name,
-                slipsToday = com.focusforge.app.scheduling.ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd),
-                resistedToday = com.focusforge.app.scheduling.ActivityProgressCalculator.computeResistedCount(act, activityLogs, pStart, pEnd),
-                totalSlips = com.focusforge.app.scheduling.ActivityProgressCalculator.computeTotalSlips(act, activityLogs),
-                totalResisted = com.focusforge.app.scheduling.ActivityProgressCalculator.computeTotalResisted(act, activityLogs)
+                slipsToday = ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd),
+                resistedToday = ActivityProgressCalculator.computeResistedCount(act, activityLogs, pStart, pEnd),
+                cleanDaysToday = ActivityProgressCalculator.computeCleanDayCount(act, activityLogs, pStart, pEnd),
+                totalSlips = ActivityProgressCalculator.computeTotalSlips(act, activityLogs),
+                totalResisted = ActivityProgressCalculator.computeTotalResisted(act, activityLogs),
+                totalCleanDays = ActivityProgressCalculator.computeTotalCleanDays(act, activityLogs)
             )
         }
 
+        // Compute usage history span across months to unlock Monthly PDF Accountability report
+        val allDates = buildSet {
+            runs.filter { !it.deleted }.forEach { add(it.date) }
+            activityLogs.filter { !it.deleted }.forEach { add(it.date) }
+            monthSessions.forEach { add(dateFmt.format(Date(it.startTime))) }
+        }
+        val distinctMonths = allDates.mapNotNull { if (it.length >= 7) it.substring(0, 7) else null }.toSet()
+        val earliestDateStr = allDates.minOrNull()
+        val spanDays = if (earliestDateStr != null) {
+            try {
+                val parsed = dateFmt.parse(earliestDateStr)?.time ?: nowMs
+                ((nowMs - parsed) / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(0) + 1
+            } catch (_: Exception) {
+                allDates.size
+            }
+        } else 0
+        val hasUsedOverMonths = distinctMonths.size >= 2 || spanDays >= 28
+
         val (curWeekStart, curWeekEnd) = com.focusforge.app.scheduling.ActivityProgressCalculator.weekBounds(System.currentTimeMillis())
         val weekIsoDays = buildSet<Int> {
+            val attendedRuns = loggedRuns
             attendedRuns.filter { it.blockId in deepWorkBlockIds && it.date in curWeekStart..curWeekEnd }.forEach { run ->
                 val parts = run.date.split("-")
                 if (parts.size == 3) {
@@ -442,12 +528,18 @@ class HomeViewModel @Inject constructor(
             completedBlocksToday = blocksToday,
             completedBlocks7d = blocks7d,
             completedBlocks30d = blocks30d,
-            completedTaskTitles = doneTasks,
-            activeActivityNames = activityNames,
+            completedBlockLabelsToday = completedBlockLabelsToday,
+            completedBlockLabels7d = completedBlockLabels7d,
+            completedTaskTitles = doneTasksToday,
+            completedTaskTitles7d = doneTasks7d,
+            activeActivityNames = activityNamesToday,
+            activeActivityNames7d = activityNames7d,
             notDoneBlockLabelsToday = notDoneBlocks,
-            notDoneTaskTitles = openTasks,
+            notDoneTaskTitles = openTasksToday,
             notDoneActivityLabels = notDoneActivities,
             badActivityShareItems = badShareItems,
+            hasUsedOverMonths = hasUsedOverMonths,
+            usageSpanDays = spanDays,
             quickTapActivities = quickTapList,
             weekCompletedIsoDays = weekIsoDays,
             totalFocusHours = totalFocusHours,
@@ -633,6 +725,119 @@ class HomeViewModel @Inject constructor(
         _manualShowBotGuide.value = false
         viewModelScope.launch {
             userPreferencesRepository.setOnboardingCompleted(true)
+        }
+    }
+
+    fun exportAccountabilityPdf(
+        options: PdfReportOptions,
+        selectedBadIds: Set<Long>
+    ) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val cal = Calendar.getInstance().apply { timeInMillis = now }
+            val currentYear = cal.get(Calendar.YEAR)
+            val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+            val (startKey, endKey, periodLabel) = if (options.period == PdfReportPeriod.MONTHLY) {
+                val monthCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+                val s = dateFmt.format(monthCal.time)
+                val label = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(monthCal.time)
+                s to dateFmt.format(Date(now)) to label
+            } else {
+                val s = "$currentYear-01-01"
+                val e = "$currentYear-12-31"
+                s to e to "$currentYear (Full Year)"
+            }.let { Triple(it.first.first, it.first.second, it.second) }
+
+            val allSessions = sessionRepository.getAllSessions().first().filter {
+                val dk = dateFmt.format(Date(it.startTime))
+                dk in startKey..endKey
+            }
+            val totalMin = allSessions.sumOf { it.durationMin }
+            val deepMin = allSessions.filter { it.type == SessionType.DEEP }.sumOf { it.durationMin }
+            val shallowMin = (totalMin - deepMin).coerceAtLeast(0)
+
+            val allBlocks = timeBlockDao.getAllBlocks().first().filter { !it.deleted }.associateBy { it.id }
+            val runs = blockRunDao.getRunsInDateRange(startKey, endKey).first().filter { !it.deleted }
+            val blockLines = runs.groupBy { it.blockId }.entries.mapNotNull { (blkId, blkRuns) ->
+                val blk = allBlocks[blkId] ?: return@mapNotNull null
+                val done = blkRuns.count { it.attendance == BlockAttendance.ATTENDED.name || it.endedAt != null }
+                val partial = blkRuns.count { it.attendance == BlockAttendance.PARTLY.name }
+                "${blk.name}: $done done, $partial partial (${blkRuns.size} logs)"
+            }
+
+            val tasks = taskDao.getAllTasks().first().filter { !it.deleted }.filter { t ->
+                val doneDk = t.doneAt?.let { dateFmt.format(Date(it)) }
+                val logDk = t.lastLoggedAt?.let { dateFmt.format(Date(it)) }
+                (doneDk != null && doneDk in startKey..endKey) ||
+                    (logDk != null && logDk in startKey..endKey) ||
+                    (t.dueDate != null && t.dueDate in startKey..endKey)
+            }
+            val taskLines = tasks.map { t ->
+                val stepTxt = if (t.checkInCount > 0) " • ${t.checkInCount} step(s)" else ""
+                "${t.title} (${t.status})$stepTxt"
+            }
+
+            val activities = activityDao.getActiveActivities().first().filter { !it.deleted && !it.archived }
+            val logs = activityDao.getAllLogs().first().filter { !it.deleted && it.date in startKey..endKey }
+            val actLines = activities
+                .filter { it.goalType != ActivityGoalType.AVOID_ZERO.name }
+                .mapNotNull { act ->
+                    val matching = logs.filter { it.activityId == act.id && it.source != ActivityLogSource.RESISTED.name }
+                    if (matching.isEmpty()) return@mapNotNull null
+                    val totalVal = if (act.goalType.startsWith("MINUTES_")) {
+                        "${matching.sumOf { it.minutes ?: 0 }} min"
+                    } else {
+                        "${matching.size} log(s)"
+                    }
+                    "${act.name}: $totalVal across ${matching.map { it.date }.distinct().size} day(s)"
+                }
+
+            val badLines = if (options.includeBadActivities) {
+                activities
+                    .filter { it.goalType == ActivityGoalType.AVOID_ZERO.name && (selectedBadIds.isEmpty() || it.id in selectedBadIds) }
+                    .map { act ->
+                        val matching = logs.filter { it.activityId == act.id }
+                        val cleanDays = matching.count { it.source == ActivityLogSource.CLEAN_DAY.name }
+                        val resisted = matching.count { it.source == ActivityLogSource.RESISTED.name }
+                        val slips = matching.count { it.source != ActivityLogSource.RESISTED.name && it.source != ActivityLogSource.CLEAN_DAY.name }
+                        "${act.name}: $cleanDays clean day(s), $resisted resisted, $slips slip(s)"
+                    }
+            } else emptyList()
+
+            val screenSummary = try {
+                screenTimeRepository.getTodayScreenTimeSummary()
+            } catch (_: Exception) {
+                null
+            }
+            val screenLines = if (options.includeScreenTime && screenSummary != null) {
+                buildList {
+                    add("Today's Total Screen Time: ${TimeUtils.formatMinutesToDuration(screenSummary.totalScreenTimeMinutes)}")
+                    screenSummary.blockedAppDurations.take(5).forEach { blk ->
+                        add("Blocked App — ${blk.appName}: ${ShieldBlockDurationTracker.formatHoursMinutes(blk.blockedMillis)} (${blk.attemptCount} blocked opens)")
+                    }
+                    screenSummary.appUsageList.take(5).forEach { app ->
+                        add("App Used — ${app.appName}: ${TimeUtils.formatMinutesToDuration(app.totalMinutes)} (${app.sessionCount} opens)")
+                    }
+                }
+            } else emptyList()
+
+            val curState = uiState.value
+            val payload = PdfReportPayload(
+                userName = curState.userName,
+                periodLabel = periodLabel,
+                focusMinutes = totalMin,
+                deepMinutes = deepMin,
+                shallowMinutes = shallowMin,
+                streakCurrent = curState.streakSummary.currentStreakDays,
+                streakLongest = curState.streakSummary.longestStreakDays,
+                timeBlockLines = blockLines,
+                taskLines = taskLines,
+                activityLines = actLines,
+                badActivityLines = badLines,
+                screenTimeLines = screenLines
+            )
+            PdfReportExporter.exportAndShare(appContext, options, payload)
         }
     }
 

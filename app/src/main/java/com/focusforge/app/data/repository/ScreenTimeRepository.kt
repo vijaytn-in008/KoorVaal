@@ -5,14 +5,23 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.text.format.DateFormat
+import com.focusforge.app.data.local.dao.BlockedAppAttemptDao
+import com.focusforge.app.data.local.dao.BlockedAppDao
+import com.focusforge.app.data.local.dao.TimeBlockDao
+import com.focusforge.app.data.model.AppBlockedDurationStat
 import com.focusforge.app.data.model.AppCategoryMedium
 import com.focusforge.app.data.model.AppUsageStat
 import com.focusforge.app.data.model.CategoryUsageStat
 import com.focusforge.app.data.model.DailyScreenTimeSummary
 import com.focusforge.app.data.model.DayScreenTimeEntry
 import com.focusforge.app.data.model.ScreenTimeOverview
+import com.focusforge.app.scheduling.ActivityProgressCalculator
+import com.focusforge.app.scheduling.OccurrenceEngine
+import com.focusforge.app.scheduling.SkippedBlockStorage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -32,10 +41,17 @@ private data class TimeInterval(val start: Long, val end: Long)
 
 @Singleton
 class ScreenTimeRepositoryImpl @Inject constructor(
-    @ApplicationContext private val context: Context
+    @ApplicationContext private val context: Context,
+    private val blockedAppDao: BlockedAppDao,
+    private val blockedAppAttemptDao: BlockedAppAttemptDao,
+    private val timeBlockDao: TimeBlockDao,
+    private val policyStore: PolicyStore,
+    private val occurrenceEngine: OccurrenceEngine
 ) : ScreenTimeRepository {
 
     override suspend fun getTodayScreenTimeSummary(): DailyScreenTimeSummary = withContext(Dispatchers.IO) {
+        val snap = policyStore.policySnapshot.value
+        ShieldBlockDurationTracker.recordPolicyState(context, snap.activeProfile, snap.blockedApps)
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext DailyScreenTimeSummary(0L, 0L, emptyList(), emptyList(), null)
 
@@ -51,6 +67,8 @@ class ScreenTimeRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getScreenTimeOverview(): ScreenTimeOverview = withContext(Dispatchers.IO) {
+        val snap = policyStore.policySnapshot.value
+        ShieldBlockDurationTracker.recordPolicyState(context, snap.activeProfile, snap.blockedApps)
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext ScreenTimeOverview(
                 todaySummary = DailyScreenTimeSummary(0L, 0L, emptyList(), emptyList(), null),
@@ -165,7 +183,7 @@ class ScreenTimeRepositoryImpl @Inject constructor(
             .maxByOrNull { it.totalTimeForegroundMillis }
     }
 
-    private fun computeSummaryForWindow(
+    private suspend fun computeSummaryForWindow(
         usageStatsManager: UsageStatsManager,
         startTime: Long,
         endTime: Long
@@ -261,6 +279,15 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                 null
             }
             val category = resolveAppCategory(pkgName, appInfo)
+            val is24Hour = DateFormat.is24HourFormat(context)
+            val timeFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
+            val usageWindows = mergedAppIntervals
+                .filter { (it.end - it.start) >= 15_000L }
+                .sortedByDescending { it.start }
+                .take(12)
+                .map { interval ->
+                    "${timeFmt.format(Date(interval.start))} – ${timeFmt.format(Date(interval.end))}"
+                }
 
             appUsageList.add(
                 AppUsageStat(
@@ -268,7 +295,9 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                     appName = appName,
                     iconDrawable = iconDrawable,
                     totalTimeForegroundMillis = appForegroundMillis,
-                    categoryMedium = category
+                    categoryMedium = category,
+                    sessionCount = mergedAppIntervals.size,
+                    usageWindows = usageWindows
                 )
             )
         }
@@ -313,13 +342,115 @@ class ScreenTimeRepositoryImpl @Inject constructor(
             )
         }.sortedByDescending { it.totalMillis }
 
+        val blockedAppDurations = computeBlockedDurationsForWindow(startTime, endTime)
+        val totalBlockedMillis = blockedAppDurations.maxOfOrNull { it.blockedMillis } ?: 0L
+
         return DailyScreenTimeSummary(
             totalScreenTimeMillis = trueDeviceWallClockMillis,
             appSumMillis = sumOfAllAppMillis,
             appUsageList = appUsageList,
             categoryBreakdown = categoryBreakdown,
-            topApp = appUsageList.firstOrNull()
+            topApp = appUsageList.firstOrNull(),
+            blockedAppDurations = blockedAppDurations,
+            totalBlockedMillis = totalBlockedMillis
         )
+    }
+
+    private suspend fun computeBlockedDurationsForWindow(
+        windowStart: Long,
+        windowEnd: Long
+    ): List<AppBlockedDurationStat> {
+        val now = System.currentTimeMillis()
+        val effectiveEnd = min(windowEnd, now)
+        if (effectiveEnd <= windowStart) return emptyList()
+
+        val dateKey = ActivityProgressCalculator.dateKey(windowStart)
+        val cal = Calendar.getInstance().apply { timeInMillis = windowStart }
+        val isoDay = OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
+        val daySkipped = SkippedBlockStorage.isDaySkipped(context, dateKey)
+
+        val blockedEntities = try {
+            blockedAppDao.getActiveBlockedAppsSync()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val activeGlobalPkgs = blockedEntities.filter { it.isBlocked }.associate { it.packageName to it.appName }
+
+        val intervalsByPkg = ShieldBlockDurationTracker.getIntervalsForWindow(context, windowStart, effectiveEnd)
+            .toMutableMap()
+            .mapValues { it.value.toMutableList() }
+            .toMutableMap()
+
+        // Also incorporate scheduled enforcing time-block intervals on this date up to effectiveEnd
+        if (!daySkipped) {
+            val allBlocks = try {
+                timeBlockDao.getEnabledBlocksSync()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val segments = occurrenceEngine.segmentsForDay(allBlocks, isoDay, dateKey)
+            for (seg in segments) {
+                val blk = seg.block
+                val blkSkipped = SkippedBlockStorage.isSkippedOnDate(context, blk.id, dateKey)
+                if (blkSkipped && !blk.enforcePolicyWhenSkipped) continue
+
+                val blkSpecificPkgs = blk.blockedAppsCsv.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                val enforcingPkgs = if (blkSpecificPkgs.isNotEmpty()) {
+                    blkSpecificPkgs
+                } else if (blk.overrideShieldProfile != null && blk.overrideShieldProfile != "OFF") {
+                    activeGlobalPkgs.keys
+                } else {
+                    emptySet()
+                }
+                if (enforcingPkgs.isEmpty()) continue
+
+                val segStartMs = windowStart + seg.startMinute * 60_000L
+                val segEndMs = min(windowStart + seg.endMinute * 60_000L, effectiveEnd)
+                if (segEndMs > segStartMs) {
+                    val clippedStart = max(segStartMs, windowStart)
+                    if (segEndMs > clippedStart) {
+                        for (pkg in enforcingPkgs) {
+                            intervalsByPkg.getOrPut(pkg) { mutableListOf() }
+                                .add(ShieldBlockDurationTracker.EpochRange(clippedStart, segEndMs))
+                        }
+                    }
+                }
+            }
+        }
+
+        val allAttempts = try {
+            blockedAppAttemptDao.getAllAttempts().first()
+                .filter { it.timestamp in windowStart..effectiveEnd }
+                .groupBy { it.packageName }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+
+        val pm = context.packageManager
+        val allPkgs = (intervalsByPkg.keys + activeGlobalPkgs.keys + allAttempts.keys).distinct()
+        return allPkgs.mapNotNull { pkg ->
+            val merged = ShieldBlockDurationTracker.mergeAndPrune(intervalsByPkg[pkg].orEmpty(), 0L)
+            val totalMs = merged.sumOf { it.end - it.start }
+            val attempts = allAttempts[pkg]?.size ?: 0
+            if (totalMs < 60_000L && attempts == 0) return@mapNotNull null
+            val appName = activeGlobalPkgs[pkg]
+                ?: allAttempts[pkg]?.firstOrNull()?.appName
+                ?: try {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    pm.getApplicationLabel(info).toString()
+                } catch (_: Exception) {
+                    pkg
+                }
+            AppBlockedDurationStat(
+                packageName = pkg,
+                appName = appName,
+                blockedMillis = totalMs,
+                attemptCount = attempts
+            )
+        }.sortedByDescending { it.blockedMillis }
     }
 
     private fun mergeIntervals(intervals: List<TimeInterval>): List<TimeInterval> {

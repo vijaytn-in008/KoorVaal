@@ -19,7 +19,8 @@ enum class ActivityLogSource {
     EVENT_AUTO,
     QUICK_TAP,
     TIMER,
-    RESISTED
+    RESISTED,
+    CLEAN_DAY
 }
 
 @Entity(tableName = "activities")

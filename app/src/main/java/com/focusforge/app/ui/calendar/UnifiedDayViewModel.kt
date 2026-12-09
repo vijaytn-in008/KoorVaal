@@ -285,20 +285,40 @@ class UnifiedDayViewModel @Inject constructor(
         }
     }
 
-    fun logOneTapStart(block: TimeBlockEntity) {
+    fun logOneTapStart(block: TimeBlockEntity, minuteOfDayOverride: Int? = null) {
         val dateKey = _selectedDateKey.value
         viewModelScope.launch {
-            policyBridge.logOneTapStart(block, dateKey)
+            val actualMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logOneTapStart(block, dateKey, actualMs)
             _localRefreshTrigger.value += 1
         }
     }
 
-    fun logOneTapDone(block: TimeBlockEntity) {
+    fun logOneTapDone(block: TimeBlockEntity, minuteOfDayOverride: Int? = null) {
         val dateKey = _selectedDateKey.value
         viewModelScope.launch {
-            policyBridge.logOneTapDone(block, dateKey)
+            val actualMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logOneTapDone(block, dateKey, actualMs)
             _localRefreshTrigger.value += 1
         }
+    }
+
+    private fun dateKeyAndMinuteToEpoch(dateKey: String, minuteOfDay: Int): Long {
+        val parts = dateKey.split("-")
+        val cal = java.util.Calendar.getInstance()
+        if (parts.size == 3) {
+            cal.set(java.util.Calendar.YEAR, parts[0].toIntOrNull() ?: cal.get(java.util.Calendar.YEAR))
+            cal.set(java.util.Calendar.MONTH, (parts[1].toIntOrNull() ?: 1) - 1)
+            cal.set(java.util.Calendar.DAY_OF_MONTH, parts[2].toIntOrNull() ?: cal.get(java.util.Calendar.DAY_OF_MONTH))
+        }
+        val clamped = minuteOfDay.coerceIn(0, 1439)
+        cal.set(java.util.Calendar.HOUR_OF_DAY, clamped / 60)
+        cal.set(java.util.Calendar.MINUTE, clamped % 60)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
     }
 
     fun logTaskStep(task: TaskEntity) {

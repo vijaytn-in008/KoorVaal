@@ -53,7 +53,9 @@ data class TimeBlockEntity(
     val reminderSoundMode: String = "DEFAULT", // DEFAULT | CUSTOM | VIBRATION
     val reminderSoundUri: String? = null,
     val location: String = "",
-    val trackingMode: String = BlockTrackingMode.WINDOW.name
+    val trackingMode: String = BlockTrackingMode.WINDOW.name,
+    val enforcePolicyWhenSkipped: Boolean = false,
+    val allowPartialAndSkip: Boolean = false
 ) {
     val isOvernight: Boolean
         get() = endMinuteOfDay < startMinuteOfDay

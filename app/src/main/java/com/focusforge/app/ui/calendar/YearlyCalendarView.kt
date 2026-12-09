@@ -2,10 +2,14 @@ package com.focusforge.app.ui.calendar
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,11 +21,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,14 +51,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focusforge.app.data.local.entity.ActivityLogEntity
+import com.focusforge.app.data.local.entity.ActivityLogSource
 import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.BlockRunEntity
 import com.focusforge.app.data.local.entity.SessionEntity
+import com.focusforge.app.data.local.entity.TaskEntity
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.OccurrenceEngine
 import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.theme.Amber500
 import com.focusforge.app.ui.theme.Emerald500
+import com.focusforge.app.ui.theme.Indigo500
 import java.text.DateFormatSymbols
 import java.util.Calendar
 
@@ -60,6 +71,23 @@ enum class YearlyHorizon(val label: String) {
     ONE_YEAR("365 Days"),
     FIVE_YEARS("5 Years")
 }
+
+private enum class OneYearDisplayStyle(val label: String) {
+    GRID("Full Year Grid"),
+    MONTHS("12 Months")
+}
+
+private data class GridDayCell(
+    val dateKey: String,
+    val dayOfMonth: Int,
+    val monthZeroBased: Int,
+    val isoDayOfWeek: Int,
+    val isToday: Boolean,
+    val timerCount: Int,
+    val blockDoneCount: Int,
+    val taskOrActCount: Int,
+    val hasPlannedBlock: Boolean
+)
 
 private data class MiniDayCell(
     val dayOfMonth: Int,
@@ -79,14 +107,17 @@ private data class MonthSummary(
 )
 
 /**
- * Interactive 365-Day (1 Year) and 5-Year calendar overview.
- * Users can inspect completion intensity across months/years and jump straight to any day on Today.
+ * Interactive 365/366-Day full-year contribution grid and exact 5-Year (1825/1826/1827 days) overview.
+ * Tracks days where Timer sessions started, Time-blocks were logged, and Tasks/Activities were logged.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun YearlyCalendarView(
     allBlocks: List<TimeBlockEntity>,
     allRuns: List<BlockRunEntity>,
     allSessions: List<SessionEntity>,
+    allTasks: List<TaskEntity> = emptyList(),
+    allActivityLogs: List<ActivityLogEntity> = emptyList(),
     onOpenDateInTimeline: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -95,6 +126,7 @@ fun YearlyCalendarView(
     val todayDateKey = remember { ActivityProgressCalculator.dateKey(todayCal.timeInMillis) }
 
     var horizon by remember { mutableStateOf(YearlyHorizon.ONE_YEAR) }
+    var yearDisplayStyle by remember { mutableStateOf(OneYearDisplayStyle.GRID) }
     var focusedYear by remember { mutableIntStateOf(currentYear) }
     var selectedDateKey by remember { mutableStateOf(todayDateKey) }
 
@@ -108,28 +140,54 @@ fun YearlyCalendarView(
     val sessionsByDate = remember(allSessions) {
         allSessions.groupBy { ActivityProgressCalculator.dateKey(it.startTime) }
     }
-
-    val selectedDaySummary = remember(selectedDateKey, allBlocks, runsByDate, sessionsByDate) {
-        val parts = selectedDateKey.split("-")
-        val iso = if (parts.size == 3) {
-            val c = Calendar.getInstance().apply {
-                set(Calendar.YEAR, parts[0].toIntOrNull() ?: currentYear)
-                set(Calendar.MONTH, (parts[1].toIntOrNull() ?: 1) - 1)
-                set(Calendar.DAY_OF_MONTH, parts[2].toIntOrNull() ?: 1)
+    val tasksCountByDate = remember(allTasks) {
+        val map = mutableMapOf<String, Int>()
+        allTasks.filter { !it.deleted }.forEach { t ->
+            t.doneAt?.let { ms ->
+                val dk = ActivityProgressCalculator.dateKey(ms)
+                map[dk] = (map[dk] ?: 0) + 1
             }
-            OccurrenceEngine.calendarDayToIso(c.get(Calendar.DAY_OF_WEEK))
-        } else 1
-        val blocks = occurrenceEngine.blocksForDay(allBlocks, iso, selectedDateKey).filter { it.isEnabled }
-        val runs = runsByDate[selectedDateKey].orEmpty()
-        val doneCount = runs.count {
-            it.attendance == BlockAttendance.ATTENDED.name || it.endedAt != null
+            t.lastLoggedAt?.let { ms ->
+                val dk = ActivityProgressCalculator.dateKey(ms)
+                map[dk] = (map[dk] ?: 0) + 1
+            }
         }
-        val focusMin = sessionsByDate[selectedDateKey].orEmpty().sumOf { it.durationMin }
-        Triple(blocks.size, doneCount, focusMin)
+        map
+    }
+    val actLogsByDate = remember(allActivityLogs) {
+        allActivityLogs
+            .filter { !it.deleted && it.source != ActivityLogSource.RESISTED.name }
+            .groupBy { it.date }
+    }
+
+    val selectedDaySummary = remember(
+        selectedDateKey,
+        allBlocks,
+        runsByDate,
+        sessionsByDate,
+        tasksCountByDate,
+        actLogsByDate
+    ) {
+        val runs = runsByDate[selectedDateKey].orEmpty()
+        val doneOrStartedBlocks = runs.count {
+            it.attendance == BlockAttendance.ATTENDED.name ||
+                it.attendance == BlockAttendance.PARTLY.name ||
+                it.endedAt != null ||
+                it.startedAt > 0L
+        }
+        val daySessions = sessionsByDate[selectedDateKey].orEmpty()
+        val focusMin = daySessions.sumOf { it.durationMin }
+        val otherCount = (tasksCountByDate[selectedDateKey] ?: 0) + actLogsByDate[selectedDateKey].orEmpty().size
+        listOf(daySessions.size, focusMin, doneOrStartedBlocks, otherCount)
+    }
+
+    val yearTotalDays = remember(focusedYear) { daysInCalendarYear(focusedYear) }
+    val fiveYearTotalDays = remember(focusedYear) {
+        (focusedYear..(focusedYear + 4)).sumOf { daysInCalendarYear(it) }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Mode & Year Navigation Header
+        // Top Controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -139,24 +197,29 @@ fun YearlyCalendarView(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 YearlyHorizon.entries.forEach { option ->
+                    val label = if (option == YearlyHorizon.ONE_YEAR) {
+                        "$yearTotalDays Days"
+                    } else {
+                        "5Y • $fiveYearTotalDays d"
+                    }
                     FilterChip(
                         selected = horizon == option,
                         onClick = { horizon = option },
-                        label = { Text(option.label, style = MaterialTheme.typography.labelMedium) }
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
                     )
                 }
             }
-            if (focusedYear != currentYear) {
+            if (focusedYear != currentYear || selectedDateKey != todayDateKey) {
                 TextButton(onClick = {
                     focusedYear = currentYear
                     selectedDateKey = todayDateKey
                 }) {
-                    Text("This Year", style = MaterialTheme.typography.labelMedium)
+                    Text("Today", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
 
-        // Year / 5-Year Pager
+        // Year / 5-Year Navigation Pager
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -171,9 +234,9 @@ fun YearlyCalendarView(
             }
             Text(
                 text = if (horizon == YearlyHorizon.ONE_YEAR) {
-                    "$focusedYear • 365-Day Overview"
+                    "$focusedYear • $yearTotalDays Days"
                 } else {
-                    "$focusedYear – ${focusedYear + 4} • 5-Year Horizon"
+                    "$focusedYear – ${focusedYear + 4} • $fiveYearTotalDays Days"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
@@ -186,80 +249,244 @@ fun YearlyCalendarView(
         }
 
         if (horizon == YearlyHorizon.ONE_YEAR) {
-            val months = remember(focusedYear, allBlocks, runsByDate, sessionsByDate, todayDateKey) {
-                (0..11).map { monthZero ->
-                    buildMonthSummary(
-                        year = focusedYear,
-                        monthZeroBased = monthZero,
-                        monthTitle = monthNames.getOrNull(monthZero).orEmpty().ifBlank { "Month ${monthZero + 1}" },
-                        todayDateKey = todayDateKey,
-                        allBlocks = allBlocks,
-                        runsByDate = runsByDate,
-                        sessionsByDate = sessionsByDate,
-                        occurrenceEngine = occurrenceEngine
-                    )
-                }
+            val yearCells = remember(
+                focusedYear,
+                allBlocks,
+                runsByDate,
+                sessionsByDate,
+                tasksCountByDate,
+                actLogsByDate,
+                todayDateKey
+            ) {
+                buildYearDayCells(
+                    year = focusedYear,
+                    totalDays = yearTotalDays,
+                    todayDateKey = todayDateKey,
+                    allBlocks = allBlocks,
+                    runsByDate = runsByDate,
+                    sessionsByDate = sessionsByDate,
+                    tasksCountByDate = tasksCountByDate,
+                    actLogsByDate = actLogsByDate,
+                    occurrenceEngine = occurrenceEngine
+                )
             }
 
-            // Legend row
+            val timerActiveDays = remember(yearCells) { yearCells.count { it.timerCount > 0 } }
+            val blockActiveDays = remember(yearCells) { yearCells.count { it.blockDoneCount > 0 } }
+            val otherActiveDays = remember(yearCells) { yearCells.count { it.taskOrActCount > 0 } }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LegendDot(color = Emerald500, label = "Done / Focus")
-                LegendDot(color = Color(0xFFF59E0B), label = "Partial / Started")
-                LegendDot(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), label = "Planned")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OneYearDisplayStyle.entries.forEach { st ->
+                        FilterChip(
+                            selected = yearDisplayStyle == st,
+                            onClick = { yearDisplayStyle = st },
+                            label = { Text(st.label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text(
+                    text = "⏱ ${timerActiveDays}d • 📅 ${blockActiveDays}d • ✓ ${otherActiveDays}d",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
 
-            val monthRows = remember(months) { months.chunked(2) }
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(monthRows) { pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        pair.forEach { month ->
-                            MiniMonthCard(
-                                summary = month,
-                                selectedDateKey = selectedDateKey,
-                                onDayClick = { dateKey -> selectedDateKey = dateKey },
-                                modifier = Modifier.weight(1f)
-                            )
+            if (yearDisplayStyle == OneYearDisplayStyle.GRID) {
+                // Full 365/366-Day Contribution Grid + Legend + Activity Breakdown
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        ForgeCard(borderColor = Emerald500.copy(alpha = 0.35f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "$focusedYear Contribution Grid ($yearTotalDays days)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FullYearContributionGrid(
+                                    cells = yearCells,
+                                    shortMonthNames = shortMonthNames,
+                                    selectedDateKey = selectedDateKey,
+                                    onSelectDate = { selectedDateKey = it }
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    LegendDot(color = Emerald500, label = "Timer + Blocks")
+                                    LegendDot(color = Indigo500, label = "Timer / Time-Block")
+                                    LegendDot(color = Amber500, label = "Tasks / Activities")
+                                    LegendDot(color = MaterialTheme.colorScheme.surfaceVariant, label = "Open day")
+                                }
+                            }
                         }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
+                    }
+
+                    // Active Months quick breakdown
+                    item {
+                        ForgeCard(borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Activity Breakdown ($focusedYear)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val monthsByIdx = remember(yearCells) { yearCells.groupBy { it.monthZeroBased } }
+                                val totalFocusMinYear = remember(focusedYear, sessionsByDate) {
+                                    val prefix = "%04d-".format(focusedYear)
+                                    sessionsByDate.entries.sumOf { (k, v) ->
+                                        if (k.startsWith(prefix)) v.sumOf { it.durationMin } else 0
+                                    }
+                                }
+                                Text(
+                                    text = "Total Focus: ${com.focusforge.app.util.TimeUtils.formatMinutesToDuration(totalFocusMinYear)} • Timer started on $timerActiveDays day(s) • Blocks logged on $blockActiveDays day(s) • Tasks & activities on $otherActiveDays day(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    (0..11).forEach { m ->
+                                        val mCells = monthsByIdx[m].orEmpty()
+                                        val activeCnt = mCells.count { it.timerCount > 0 || it.blockDoneCount > 0 || it.taskOrActCount > 0 }
+                                        Surface(
+                                            onClick = {
+                                                mCells.firstOrNull()?.let { selectedDateKey = it.dateKey }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (activeCnt > 0) Emerald500.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                        ) {
+                                            Text(
+                                                text = "${shortMonthNames.getOrNull(m).orEmpty().take(3)} ($activeCnt/${mCells.size})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                val months = remember(focusedYear, allBlocks, runsByDate, sessionsByDate, todayDateKey) {
+                    (0..11).map { monthZero ->
+                        buildMonthSummary(
+                            year = focusedYear,
+                            monthZeroBased = monthZero,
+                            monthTitle = monthNames.getOrNull(monthZero).orEmpty().ifBlank { "Month ${monthZero + 1}" },
+                            todayDateKey = todayDateKey,
+                            allBlocks = allBlocks,
+                            runsByDate = runsByDate,
+                            sessionsByDate = sessionsByDate,
+                            occurrenceEngine = occurrenceEngine
+                        )
+                    }
+                }
+                val monthRows = remember(months) { months.chunked(2) }
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(monthRows) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { month ->
+                                MiniMonthCard(
+                                    summary = month,
+                                    selectedDateKey = selectedDateKey,
+                                    onDayClick = { dateKey -> selectedDateKey = dateKey },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
             }
         } else {
-            // 5-Year Horizon View: 5 year cards each with 12-month bar & counts
+            // 5-Year Horizon View: Exact 1825/1826/1827 day grid + year cards
             val yearRange = (focusedYear..(focusedYear + 4)).toList()
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val leapYears = yearRange.filter { daysInCalendarYear(it) == 366 }
+                        val leapNote = if (leapYears.isNotEmpty()) {
+                            "Includes leap year(s): ${leapYears.joinToString(", ")}"
+                        } else {
+                            "Standard non-leap 5-year span"
+                        }
+                        Text(
+                            text = "$focusedYear – ${focusedYear + 4} = $fiveYearTotalDays days ($leapNote)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
                 items(yearRange, key = { it }) { yr ->
-                    val monthStats = remember(yr, runsByDate, sessionsByDate) {
+                    val yrDays = daysInCalendarYear(yr)
+                    val prefix = "%04d-".format(yr)
+                    val yrFocusMin = remember(yr, sessionsByDate) {
+                        sessionsByDate.entries.sumOf { (k, v) -> if (k.startsWith(prefix)) v.sumOf { it.durationMin } else 0 }
+                    }
+                    val yrTimerDays = remember(yr, sessionsByDate) {
+                        sessionsByDate.keys.count { it.startsWith(prefix) }
+                    }
+                    val yrBlockDays = remember(yr, runsByDate) {
+                        runsByDate.keys.count { it.startsWith(prefix) }
+                    }
+                    val monthStats = remember(yr, runsByDate, sessionsByDate, tasksCountByDate, actLogsByDate) {
                         (0..11).map { m ->
-                            val prefix = "%04d-%02d-".format(yr, m + 1)
-                            val runCount = runsByDate.entries.sumOf { (k, v) -> if (k.startsWith(prefix)) v.size else 0 }
+                            val mPrefix = "%04d-%02d-".format(yr, m + 1)
+                            val runCnt = runsByDate.entries.sumOf { (k, v) -> if (k.startsWith(mPrefix)) v.size else 0 }
                             val focusMin = sessionsByDate.entries.sumOf { (k, v) ->
-                                if (k.startsWith(prefix)) v.sumOf { it.durationMin } else 0
+                                if (k.startsWith(mPrefix)) v.sumOf { it.durationMin } else 0
                             }
-                            Triple(shortMonthNames.getOrNull(m).orEmpty().take(3), runCount, focusMin)
+                            val taskActCnt = tasksCountByDate.entries.sumOf { (k, v) -> if (k.startsWith(mPrefix)) v else 0 } +
+                                actLogsByDate.entries.sumOf { (k, v) -> if (k.startsWith(mPrefix)) v.size else 0 }
+                            listOf(
+                                shortMonthNames.getOrNull(m).orEmpty().take(3),
+                                runCnt + taskActCnt,
+                                focusMin
+                            )
                         }
                     }
-                    val totalFocusMin = monthStats.sumOf { it.third }
-                    val totalRuns = monthStats.sumOf { it.second }
                     val isCurrent = yr == currentYear
 
                     ForgeCard(
@@ -282,7 +509,7 @@ fun YearlyCalendarView(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        text = yr.toString(),
+                                        text = "$yr ($yrDays d)",
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -301,7 +528,7 @@ fun YearlyCalendarView(
                                     }
                                 }
                                 Text(
-                                    text = "${totalFocusMin}m focus • $totalRuns check-ins  ›",
+                                    text = "${yrFocusMin}m • ⏱${yrTimerDays}d • 📅${yrBlockDays}d  ›",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -311,11 +538,14 @@ fun YearlyCalendarView(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                monthStats.forEachIndexed { idx, (label, runs, focus) ->
-                                    val hasActivity = runs > 0 || focus > 0
+                                monthStats.forEachIndexed { idx, row ->
+                                    val label = row[0] as String
+                                    val count = row[1] as Int
+                                    val focus = row[2] as Int
+                                    val hasActivity = count > 0 || focus > 0
                                     val cellColor = when {
                                         focus >= 120 -> Emerald500
-                                        hasActivity -> Emerald500.copy(alpha = 0.45f)
+                                        hasActivity -> Emerald500.copy(alpha = 0.48f)
                                         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                     }
                                     Column(
@@ -364,16 +594,115 @@ fun YearlyCalendarView(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${selectedDaySummary.first} block(s) • ${selectedDaySummary.second} completed • ${selectedDaySummary.third}m focus",
+                    text = "${selectedDaySummary[0]} timer (${selectedDaySummary[1]}m) • ${selectedDaySummary[2]} block(s) • ${selectedDaySummary[3]} task/act",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            androidx.compose.material3.Button(
+            Button(
                 onClick = { onOpenDateInTimeline(selectedDateKey) },
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
             ) {
                 Text("Open Day")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullYearContributionGrid(
+    cells: List<GridDayCell>,
+    shortMonthNames: Array<String>,
+    selectedDateKey: String,
+    onSelectDate: (String) -> Unit
+) {
+    if (cells.isEmpty()) return
+    val leadingBlanks = (cells.first().isoDayOfWeek - 1).coerceIn(0, 6)
+    val paddedCells: List<GridDayCell?> = List(leadingBlanks) { null } + cells
+    val weeks = remember(paddedCells) { paddedCells.chunked(7) }
+
+    Row(modifier = Modifier.fillMaxWidth()) {
+        // Mon..Sun Day Axis Labels
+        Column(
+            modifier = Modifier.padding(top = 18.dp, end = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            listOf("M", "T", "W", "T", "F", "S", "S").forEach { d ->
+                Box(modifier = Modifier.height(13.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(
+                        text = d,
+                        fontSize = 9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            var lastShownMonth = -1
+            weeks.forEach { weekCol ->
+                val firstRealDay = weekCol.firstOrNull { it != null }
+                val monthHeader = if (firstRealDay != null && firstRealDay.monthZeroBased != lastShownMonth) {
+                    lastShownMonth = firstRealDay.monthZeroBased
+                    shortMonthNames.getOrNull(firstRealDay.monthZeroBased).orEmpty().take(3)
+                } else {
+                    ""
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(modifier = Modifier.height(15.dp), contentAlignment = Alignment.CenterStart) {
+                        if (monthHeader.isNotEmpty()) {
+                            Text(
+                                text = monthHeader,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    for (dayIdx in 0..6) {
+                        val cell = weekCol.getOrNull(dayIdx)
+                        if (cell == null) {
+                            Spacer(modifier = Modifier.size(13.dp))
+                        } else {
+                            val isSelected = cell.dateKey == selectedDateKey
+                            val hasTimerAndBlock = cell.timerCount > 0 && cell.blockDoneCount > 0
+                            val hasTimerOrBlock = cell.timerCount > 0 || cell.blockDoneCount > 0
+                            val hasOther = cell.taskOrActCount > 0
+                            val bgColor = when {
+                                hasTimerAndBlock -> Emerald500
+                                hasTimerOrBlock -> Indigo500
+                                hasOther -> Amber500
+                                cell.hasPlannedBlock -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            }
+                            val borderColor = when {
+                                isSelected -> MaterialTheme.colorScheme.onSurface
+                                cell.isToday -> MaterialTheme.colorScheme.primary
+                                else -> Color.Transparent
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(bgColor)
+                                    .then(
+                                        if (borderColor != Color.Transparent) {
+                                            Modifier.border(1.5.dp, borderColor, RoundedCornerShape(3.dp))
+                                        } else Modifier
+                                    )
+                                    .clickable { onSelectDate(cell.dateKey) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -494,6 +823,62 @@ private fun LegendDot(color: Color, label: String) {
     }
 }
 
+fun daysInCalendarYear(year: Int): Int {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, Calendar.DECEMBER)
+        set(Calendar.DAY_OF_MONTH, 31)
+    }
+    return cal.get(Calendar.DAY_OF_YEAR)
+}
+
+fun totalDaysInFiveYears(startYear: Int): Int {
+    return (startYear..(startYear + 4)).sumOf { daysInCalendarYear(it) }
+}
+
+private fun buildYearDayCells(
+    year: Int,
+    totalDays: Int,
+    todayDateKey: String,
+    allBlocks: List<TimeBlockEntity>,
+    runsByDate: Map<String, List<BlockRunEntity>>,
+    sessionsByDate: Map<String, List<SessionEntity>>,
+    tasksCountByDate: Map<String, Int>,
+    actLogsByDate: Map<String, List<ActivityLogEntity>>,
+    occurrenceEngine: OccurrenceEngine
+): List<GridDayCell> {
+    val cal = Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.DAY_OF_YEAR, 1)
+    }
+    return (1..totalDays).map { dayOfYear ->
+        cal.set(Calendar.DAY_OF_YEAR, dayOfYear)
+        val dateKey = ActivityProgressCalculator.dateKey(cal.timeInMillis)
+        val iso = OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
+        val runs = runsByDate[dateKey].orEmpty()
+        val blockDoneCount = runs.count {
+            it.attendance == BlockAttendance.ATTENDED.name ||
+                it.attendance == BlockAttendance.PARTLY.name ||
+                it.endedAt != null ||
+                it.startedAt > 0L
+        }
+        val timerCount = sessionsByDate[dateKey]?.size ?: 0
+        val otherCount = (tasksCountByDate[dateKey] ?: 0) + actLogsByDate[dateKey].orEmpty().size
+        val hasPlanned = occurrenceEngine.blocksForDay(allBlocks, iso, dateKey).any { it.isEnabled }
+        GridDayCell(
+            dateKey = dateKey,
+            dayOfMonth = cal.get(Calendar.DAY_OF_MONTH),
+            monthZeroBased = cal.get(Calendar.MONTH),
+            isoDayOfWeek = iso,
+            isToday = dateKey == todayDateKey,
+            timerCount = timerCount,
+            blockDoneCount = blockDoneCount,
+            taskOrActCount = otherCount,
+            hasPlannedBlock = hasPlanned
+        )
+    }
+}
+
 private fun buildMonthSummary(
     year: Int,
     monthZeroBased: Int,
@@ -531,8 +916,8 @@ private fun buildMonthSummary(
         if (hasDone || hasPartial) activeDays += 1
         val color = when {
             hasDone -> Emerald500
-            hasPartial -> Color(0xFFF59E0B)
-            hasPlanned -> Color(0xFF6366F1)
+            hasPartial -> Amber500
+            hasPlanned -> Indigo500
             else -> null
         }
         MiniDayCell(

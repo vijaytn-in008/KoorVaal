@@ -33,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -88,9 +89,13 @@ class PolicyBridge @Inject constructor(
 
     init {
         bridgeScope.launch {
-            timeBlockRepository.getEnabledBlocks().collect {
-                syncWithCurrentTime()
-            }
+            combine(
+                timeBlockRepository.getEnabledBlocks(),
+                SkippedBlockStorage.revision
+            ) { blocks, _ -> blocks }
+                .collect {
+                    syncWithCurrentTime()
+                }
         }
     }
 
@@ -104,7 +109,7 @@ class PolicyBridge @Inject constructor(
             emptyList()
         } else {
             timeBlockRepository.getEnabledBlocksSync().filter {
-                !SkippedBlockStorage.isSkippedOnDate(context, it.id, todayDateKey)
+                !SkippedBlockStorage.isSkippedOnDate(context, it.id, todayDateKey) || it.enforcePolicyWhenSkipped
             }
         }
         val categories = customBlockCategoryDao.getAllCategoriesSync().associateBy { it.id }
@@ -372,13 +377,17 @@ class PolicyBridge @Inject constructor(
         com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
     }
 
-    suspend fun logOneTapStart(block: TimeBlockEntity, dateKey: String) {
+    suspend fun logOneTapStart(
+        block: TimeBlockEntity,
+        dateKey: String,
+        actualMillis: Long = System.currentTimeMillis()
+    ) {
         val now = System.currentTimeMillis()
         val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
         val runId = if (existing != null) {
             blockRunDao.updateRun(
                 existing.copy(
-                    startedAt = now,
+                    startedAt = actualMillis,
                     attendance = BlockAttendance.ATTENDED.name,
                     scheduledStartMinute = block.startMinuteOfDay,
                     updatedAt = now
@@ -390,7 +399,7 @@ class PolicyBridge @Inject constructor(
                 BlockRunEntity(
                     blockId = block.id,
                     date = dateKey,
-                    startedAt = now,
+                    startedAt = actualMillis,
                     endedAt = null,
                     attendance = BlockAttendance.ATTENDED.name,
                     scheduledStartMinute = block.startMinuteOfDay,
@@ -404,13 +413,17 @@ class PolicyBridge @Inject constructor(
         com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
     }
 
-    suspend fun logOneTapDone(block: TimeBlockEntity, dateKey: String) {
+    suspend fun logOneTapDone(
+        block: TimeBlockEntity,
+        dateKey: String,
+        actualMillis: Long = System.currentTimeMillis()
+    ) {
         val now = System.currentTimeMillis()
         val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
         val runId = if (existing != null) {
             blockRunDao.updateRun(
                 existing.copy(
-                    endedAt = now,
+                    endedAt = actualMillis,
                     attendance = BlockAttendance.ATTENDED.name,
                     scheduledStartMinute = block.startMinuteOfDay,
                     updatedAt = now
@@ -422,8 +435,8 @@ class PolicyBridge @Inject constructor(
                 BlockRunEntity(
                     blockId = block.id,
                     date = dateKey,
-                    startedAt = now,
-                    endedAt = now,
+                    startedAt = actualMillis,
+                    endedAt = actualMillis,
                     attendance = BlockAttendance.ATTENDED.name,
                     scheduledStartMinute = block.startMinuteOfDay,
                     updatedAt = now

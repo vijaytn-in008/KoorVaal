@@ -89,6 +89,7 @@ object FocusShareCardGenerator {
         currentStreakDays: Int = 0,
         longestStreakDays: Int = 0,
         completedBlocksCount: Int = 0,
+        completedBlockLabels: List<String> = emptyList(),
         completedTaskTitles: List<String> = emptyList(),
         activeActivityNames: List<String> = emptyList(),
         notDoneBlockLabels: List<String> = emptyList(),
@@ -409,6 +410,11 @@ object FocusShareCardGenerator {
                     val isDeep = list.any { it.type == SessionType.DEEP }
                     val color = if (isDeep) Color.parseColor("#34D399") else Color.parseColor("#F59E0B")
                     add(Triple(subject, TimeUtils.formatMinutesToDuration(mins), color))
+                }
+                if (options.showTimeBlocks && completedBlockLabels.isNotEmpty()) {
+                    completedBlockLabels.forEach { blockLabel ->
+                        add(Triple("⏱ $blockLabel", "Block", Color.parseColor("#38BDF8")))
+                    }
                 }
             }
             if (options.showTasks && completedTaskTitles.isNotEmpty()) {

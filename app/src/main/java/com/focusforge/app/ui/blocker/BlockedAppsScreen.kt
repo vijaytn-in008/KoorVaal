@@ -1096,7 +1096,75 @@ fun ScreenTimeTrendsView(
             }
         }
 
-        // 5. Top App Usage List with inline usage bars
+        // 5. Blocked App Duration (Hours & Minutes)
+        if (summary.blockedAppDurations.isNotEmpty()) {
+            item {
+                ForgeCard(
+                    cornerRadius = 20.dp,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "BLOCKED APP TIME",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = com.focusforge.app.data.repository.ShieldBlockDurationTracker.formatHoursMinutes(summary.totalBlockedMillis),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        summary.blockedAppDurations.take(10).forEach { blkStat ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = blkStat.appName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    if (blkStat.attemptCount > 0) {
+                                        Text(
+                                            text = "${blkStat.attemptCount} blocked open attempt(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = com.focusforge.app.data.repository.ShieldBlockDurationTracker.formatHoursMinutes(blkStat.blockedMillis),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Top App Usage List with Exact Session Windows
         item {
             Text(
                 text = "Apps Breakdown (${summary.appUsageList.size})",
@@ -1110,6 +1178,7 @@ fun ScreenTimeTrendsView(
             items = summary.appUsageList.take(15),
             key = { it.packageName }
         ) { appStat ->
+            var showAllWindows by remember(appStat.packageName) { mutableStateOf(false) }
             val share = (appStat.totalMinutes.toFloat() / totalMinutesForScale.toFloat()).coerceIn(0.02f, 1f)
             val catColor = when (appStat.categoryMedium) {
                 AppCategoryMedium.SOCIAL, AppCategoryMedium.GAMING -> MaterialTheme.colorScheme.error
@@ -1117,7 +1186,10 @@ fun ScreenTimeTrendsView(
                 AppCategoryMedium.PRODUCTIVITY_EDUCATION -> Emerald500
                 else -> MaterialTheme.colorScheme.primary
             }
-            ForgeCard(cornerRadius = 16.dp) {
+            ForgeCard(
+                cornerRadius = 16.dp,
+                onClick = { if (appStat.usageWindows.isNotEmpty()) showAllWindows = !showAllWindows }
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1191,6 +1263,23 @@ fun ScreenTimeTrendsView(
                                 text = "• ${(share * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (appStat.sessionCount > 0) {
+                                Text(
+                                    text = "• ${appStat.sessionCount} opens",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = skyText
+                                )
+                            }
+                        }
+                        if (appStat.usageWindows.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val shownWindows = if (showAllWindows) appStat.usageWindows else appStat.usageWindows.take(2)
+                            Text(
+                                text = "Times used: ${shownWindows.joinToString(" • ")}" +
+                                    if (!showAllWindows && appStat.usageWindows.size > 2) " (+${appStat.usageWindows.size - 2} more)" else "",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

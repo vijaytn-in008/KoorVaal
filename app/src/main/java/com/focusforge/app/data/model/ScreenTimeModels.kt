@@ -16,10 +16,22 @@ data class AppUsageStat(
     val appName: String,
     val iconDrawable: Drawable?,
     val totalTimeForegroundMillis: Long,
-    val categoryMedium: AppCategoryMedium
+    val categoryMedium: AppCategoryMedium,
+    val sessionCount: Int = 0,
+    val usageWindows: List<String> = emptyList()
 ) {
     val totalMinutes: Int
         get() = (totalTimeForegroundMillis / (1000 * 60)).toInt()
+}
+
+data class AppBlockedDurationStat(
+    val packageName: String,
+    val appName: String,
+    val blockedMillis: Long,
+    val attemptCount: Int = 0
+) {
+    val blockedMinutes: Int
+        get() = (blockedMillis / 60_000L).toInt()
 }
 
 data class CategoryUsageStat(
@@ -37,7 +49,9 @@ data class DailyScreenTimeSummary(
     val appSumMillis: Long = 0L,
     val appUsageList: List<AppUsageStat>,
     val categoryBreakdown: List<CategoryUsageStat>,
-    val topApp: AppUsageStat?
+    val topApp: AppUsageStat?,
+    val blockedAppDurations: List<AppBlockedDurationStat> = emptyList(),
+    val totalBlockedMillis: Long = 0L
 ) {
     val totalScreenTimeMinutes: Int
         get() = (totalScreenTimeMillis / (1000 * 60)).toInt()

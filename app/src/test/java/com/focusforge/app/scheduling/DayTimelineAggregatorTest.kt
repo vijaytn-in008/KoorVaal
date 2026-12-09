@@ -424,4 +424,40 @@ class DayTimelineAggregatorTest {
 
         assertEquals(listOf("Urgent Now", "Deep Plan", "Low"), snap.anytimeTasks.map { it.task.title })
     }
+
+    @Test
+    fun `bad activity CLEAN_DAY logs are tracked cleanly and excluded from slips`() {
+        val today = "2026-12-09"
+        val badHabit = ActivityEntity(
+            id = 88L,
+            name = "Late Night Snacking",
+            goalType = ActivityGoalType.AVOID_ZERO.name,
+            goalValue = 0
+        )
+        val logs = listOf(
+            ActivityLogEntity(
+                id = 1L,
+                activityId = 88L,
+                date = today,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.CLEAN_DAY.name
+            ),
+            ActivityLogEntity(
+                id = 2L,
+                activityId = 88L,
+                date = today,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.RESISTED.name
+            ),
+            ActivityLogEntity(
+                id = 3L,
+                activityId = 88L,
+                date = "2026-12-08",
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.QUICK_TAP.name
+            )
+        )
+        assertEquals(0, ActivityProgressCalculator.computeWeeklyProgress(badHabit, logs, today, today))
+        assertEquals(1, ActivityProgressCalculator.computeCleanDayCount(badHabit, logs, today, today))
+        assertEquals(1, ActivityProgressCalculator.computeResistedCount(badHabit, logs, today, today))
+        assertEquals(1, ActivityProgressCalculator.computeTotalSlips(badHabit, logs))
+        assertEquals(1, ActivityProgressCalculator.computeTotalCleanDays(badHabit, logs))
+    }
 }

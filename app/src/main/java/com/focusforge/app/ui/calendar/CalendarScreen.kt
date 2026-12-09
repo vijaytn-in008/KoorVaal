@@ -273,6 +273,9 @@ fun CalendarScreen(
             onOpenCustomCategoryDialog = viewModel::setShowCustomCategoryDialog,
             onSaveCustomCategory = viewModel::saveCustomCategory,
             onDeleteCustomCategory = viewModel::deleteCustomCategory,
+            onSaveDraft = viewModel::saveCurrentAsDraft,
+            onResumeDraft = viewModel::resumeDraft,
+            onDeleteDraft = viewModel::deleteDraft,
             onDismiss = viewModel::closeEditor
         )
         return
@@ -538,8 +541,8 @@ fun CalendarScreen(
                                 onStartTimerForBlock = viewModel::startTimerForBlock,
                                 onTickTask = viewModel::onTickTask,
                                 onSetBlockStatusForToday = viewModel::setBlockStatusForToday,
-                                onLogOneTapStart = viewModel::logOneTapStart,
-                                onLogOneTapDone = viewModel::logOneTapDone,
+                                onLogOneTapStart = { blk -> viewModel.logOneTapStart(blk) },
+                                onLogOneTapDone = { blk -> viewModel.logOneTapDone(blk) },
                                 blockRunsById = if (uiState.selectedDayIso == uiState.todayIso) uiState.todayBlockRuns else emptyMap()
                             )
                         }
@@ -556,7 +559,8 @@ fun CalendarScreen(
                                 onAddBlockForDay = { isoDay -> viewModel.openCreateFlow(CreateItemKind.EVENT, isoDay) },
                                 onSetBlockStatusForDate = viewModel::setBlockStatusForDate,
                                 onLogOneTapStart = viewModel::logOneTapStart,
-                                onLogOneTapDone = viewModel::logOneTapDone
+                                onLogOneTapDone = viewModel::logOneTapDone,
+                                onStartTimerForBlock = viewModel::startTimerForBlock
                             )
                         }
                         CalendarViewMode.YEARLY -> {
@@ -564,6 +568,8 @@ fun CalendarScreen(
                                 allBlocks = uiState.allBlocks,
                                 allRuns = uiState.allRuns,
                                 allSessions = uiState.allSessions,
+                                allTasks = uiState.allTasks,
+                                allActivityLogs = uiState.allActivityLogs,
                                 onOpenDateInTimeline = { dateKey ->
                                     unifiedDayViewModel.selectDate(dateKey)
                                     viewModel.setViewMode(CalendarViewMode.TIMELINE)
@@ -610,6 +616,13 @@ fun CalendarScreen(
                 onUndoSlip = { act -> viewModel.undoLastActivityLogToday(act, isResisted = false) },
                 onLogResisted = { act -> viewModel.logActivityResisted(act) },
                 onUndoResisted = { act -> viewModel.undoLastActivityLogToday(act, isResisted = true) },
+                onLogCleanDay = { act -> viewModel.logActivityCleanDay(act) },
+                onUndoCleanDay = { act ->
+                    viewModel.undoLastActivityLogToday(
+                        act,
+                        exactSource = com.focusforge.app.data.local.entity.ActivityLogSource.CLEAN_DAY
+                    )
+                },
                 onEditActivity = { act ->
                     showPrivateHabitVault = false
                     viewModel.openEditActivityEditor(act)
@@ -1207,11 +1220,18 @@ private fun ActivitiesListView(
                 else -> "Active $periodLabel"
             }
 
+            val actFocusType = com.focusforge.app.scheduling.BlockType.fromStringOrDefault(act.focusType)
+            val cardAccent = when {
+                isCompleted -> Emerald500
+                !isNotStarted -> actFocusType.colorToken
+                else -> MaterialTheme.colorScheme.outline
+            }
             ForgeCard(
+                accentColor = cardAccent,
                 borderColor = when {
-                    isCompleted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-                    isNotStarted -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    isCompleted -> Emerald500.copy(alpha = 0.6f)
+                    !isNotStarted -> actFocusType.colorToken.copy(alpha = 0.5f)
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                 }
             ) {
                 Column(
@@ -1223,12 +1243,33 @@ private fun ActivitiesListView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = act.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = actFocusType.colorToken.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = actFocusType.emoji,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = act.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${actFocusType.displayName} • $periodLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = actFocusType.colorToken
+                                )
+                            }
+                        }
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -1382,6 +1423,8 @@ private fun PrivateHabitVaultDialog(
     onUndoSlip: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onLogResisted: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onUndoResisted: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onLogCleanDay: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onUndoCleanDay: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onEditActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onDeleteActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onDismiss: () -> Unit
@@ -1392,8 +1435,10 @@ private fun PrivateHabitVaultDialog(
 
     val todaySlipsTotal = badItems.sumOf { it.weeklyProgress }
     val todayResistedTotal = badItems.sumOf { it.resistedCount }
+    val todayCleanTotal = badItems.sumOf { it.cleanDayCount }
     val allTimeSlipsTotal = badItems.sumOf { it.totalSlips }
     val allTimeResistedTotal = badItems.sumOf { it.totalResisted }
+    val allTimeCleanTotal = badItems.sumOf { it.totalCleanDays }
 
     ForgeDialogContainer(
         onDismissRequest = onDismiss,
@@ -1434,7 +1479,7 @@ private fun PrivateHabitVaultDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Today: $todayResistedTotal resisted • $todaySlipsTotal slip(s)",
+                                text = "Today: $todayCleanTotal clean • $todayResistedTotal resisted • $todaySlipsTotal slip(s)",
                                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
                                 color = adaptiveAccentTextColor(
@@ -1443,7 +1488,7 @@ private fun PrivateHabitVaultDialog(
                                 )
                             )
                             Text(
-                                text = "All time: $allTimeResistedTotal resisted • $allTimeSlipsTotal slip(s) recorded",
+                                text = "All time: $allTimeCleanTotal clean day(s) • $allTimeResistedTotal resisted • $allTimeSlipsTotal slip(s)",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1454,6 +1499,7 @@ private fun PrivateHabitVaultDialog(
                         val act = item.activity
                         val slipsToday = item.weeklyProgress
                         val resistedToday = item.resistedCount
+                        val cleanToday = item.cleanDayCount
                         val isClean = slipsToday == 0
                         val accent = if (isClean) Emerald500 else MaterialTheme.colorScheme.error
                         val readableAccent = adaptiveAccentTextColor(accent, isDark)
@@ -1481,7 +1527,7 @@ private fun PrivateHabitVaultDialog(
                                         )
                                         Text(
                                             text = if (isClean) {
-                                                "Clean today • $resistedToday resisted • 0 slips"
+                                                "${if (cleanToday > 0) "Clean Day logged ✓" else "Clean today"} • $resistedToday resisted • 0 slips"
                                             } else {
                                                 "$slipsToday slip(s) • $resistedToday resisted today"
                                             },
@@ -1490,7 +1536,7 @@ private fun PrivateHabitVaultDialog(
                                             color = readableAccent
                                         )
                                         Text(
-                                            text = "All time: ${item.totalResisted} resisted • ${item.totalSlips} slip(s)",
+                                            text = "All time: ${item.totalCleanDays} clean day(s) • ${item.totalResisted} resisted • ${item.totalSlips} slip(s)",
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -1510,25 +1556,39 @@ private fun PrivateHabitVaultDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     ForgeButton(
+                                        text = if (cleanToday > 0) "Clean Day ✓" else "Log Clean Day",
+                                        onClick = { onLogCleanDay(act) },
+                                        style = if (cleanToday > 0) ForgeButtonStyle.SECONDARY else ForgeButtonStyle.PRIMARY,
+                                        accentColor = Emerald500,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ForgeButton(
                                         text = "Resisted (+1)",
                                         onClick = { onLogResisted(act) },
                                         style = ForgeButtonStyle.PRIMARY,
                                         accentColor = Emerald500,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    ForgeButton(
-                                        text = "Log Slip (+1)",
-                                        onClick = { onLogSlip(act) },
-                                        style = ForgeButtonStyle.SECONDARY,
-                                        accentColor = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                 }
-                                if (resistedToday > 0 || slipsToday > 0) {
+                                ForgeButton(
+                                    text = "Log Slip (+1)",
+                                    onClick = { onLogSlip(act) },
+                                    style = ForgeButtonStyle.SECONDARY,
+                                    accentColor = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (cleanToday > 0 || resistedToday > 0 || slipsToday > 0) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        if (cleanToday > 0) {
+                                            ForgeActionPill(
+                                                text = "Undo Clean Day",
+                                                onClick = { onUndoCleanDay(act) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                         if (resistedToday > 0) {
                                             ForgeActionPill(
                                                 text = "Undo Resisted (-1)",

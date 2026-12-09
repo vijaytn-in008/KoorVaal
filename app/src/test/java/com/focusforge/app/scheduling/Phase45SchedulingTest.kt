@@ -241,4 +241,27 @@ class Phase45SchedulingTest {
         )
         assertNull(overlap)
     }
+
+    @Test
+    fun `five-year calendar day count returns exact 1825, 1826 or 1827 days across leap years`() {
+        assertEquals(365, com.focusforge.app.ui.calendar.daysInCalendarYear(2026))
+        assertEquals(366, com.focusforge.app.ui.calendar.daysInCalendarYear(2024))
+        assertEquals(366, com.focusforge.app.ui.calendar.daysInCalendarYear(2028))
+        assertEquals(1826, com.focusforge.app.ui.calendar.totalDaysInFiveYears(2026))
+        assertEquals(1827, com.focusforge.app.ui.calendar.totalDaysInFiveYears(2024))
+        assertEquals(1825, com.focusforge.app.ui.calendar.totalDaysInFiveYears(2097))
+    }
+
+    @Test
+    fun `shield block duration formats exact hours and minutes and merges intervals`() {
+        val merged = com.focusforge.app.data.repository.ShieldBlockDurationTracker.mergeAndPrune(
+            listOf(
+                com.focusforge.app.data.repository.ShieldBlockDurationTracker.EpochRange(0L, 60L * 60_000L),
+                com.focusforge.app.data.repository.ShieldBlockDurationTracker.EpochRange(30L * 60_000L, 95L * 60_000L)
+            ),
+            minKeepEnd = 0L
+        )
+        val totalMs = merged.sumOf { it.end - it.start }
+        assertEquals("1h 35m", com.focusforge.app.data.repository.ShieldBlockDurationTracker.formatHoursMinutes(totalMs))
+    }
 }

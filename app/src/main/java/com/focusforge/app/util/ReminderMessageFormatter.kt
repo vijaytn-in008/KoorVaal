@@ -18,15 +18,40 @@ object ReminderMessageFormatter {
     private const val KEY_COMPLETION_TEMPLATE = "completion_template"
     private const val KEY_APP_BLOCK_TEMPLATE = "app_block_template"
 
-    const val DEFAULT_REMINDER_TEMPLATE = "{name}, protect your {streak}-day streak — time for {task}"
-    const val DEFAULT_COMPLETION_TEMPLATE = "{name}, great work on {task}! {streak}-day streak protected."
+    const val DEFAULT_REMINDER_TEMPLATE = "@name, protect your @streak-day streak — time for @task"
+    const val DEFAULT_COMPLETION_TEMPLATE = "@name, great work on @task! @streak-day streak protected."
+
+    /**
+     * Normalizes legacy curly-brace tokens into clean human-friendly @tokens so raw `{}` never appear in UI.
+     */
+    fun normalizeTokens(template: String): String {
+        return template
+            .replace("{name}", "@name", ignoreCase = true)
+            .replace("{task}", "@task", ignoreCase = true)
+            .replace("{activity}", "@activity", ignoreCase = true)
+            .replace("{streak}", "@streak", ignoreCase = true)
+    }
+
+    /**
+     * Cleans legacy square-bracket prefixes (e.g. `[Completed] ...`) for display without `[]`.
+     */
+    fun cleanDisplayTopic(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return trimmed
+            .replace(Regex("""^\[([^\]]+)\]\s*"""), "$1 • ")
+            .replace(Regex("""\[([^\]]+)\]"""), "$1")
+            .trim()
+            .trimEnd('•')
+            .trim()
+    }
 
     /**
      * Returns only a user-entered custom reminder message (empty string if using the smart default).
      */
     fun getCustomReminderOverride(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = prefs.getString(KEY_REMINDER_TEMPLATE, "")?.trim().orEmpty()
+        val saved = normalizeTokens(prefs.getString(KEY_REMINDER_TEMPLATE, "")?.trim().orEmpty())
         return if (saved == DEFAULT_REMINDER_TEMPLATE) "" else saved
     }
 
@@ -44,7 +69,7 @@ object ReminderMessageFormatter {
 
     fun getCompletionTemplate(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = prefs.getString(KEY_COMPLETION_TEMPLATE, "")?.trim().orEmpty()
+        val saved = normalizeTokens(prefs.getString(KEY_COMPLETION_TEMPLATE, "")?.trim().orEmpty())
         return if (saved.isBlank() || saved == DEFAULT_COMPLETION_TEMPLATE) "" else saved
     }
 
@@ -65,23 +90,24 @@ object ReminderMessageFormatter {
         val safeName = userName.trim().ifBlank { "Friend" }
         val safeTask = taskOrBlock.trim().ifBlank { "your focus block" }
         val safeActivity = activity.trim().ifBlank { safeTask }
-        if (template == DEFAULT_REMINDER_TEMPLATE) {
+        val normalized = normalizeTokens(template)
+        if (normalized == DEFAULT_REMINDER_TEMPLATE) {
             return if (streakDays > 0) {
                 "$safeName, your $streakDays-day streak is on the line — time for $safeTask."
             } else {
                 "$safeName, show up for $safeTask now — start day 1 of your streak."
             }
         }
-        return template
-            .replace("{name}", safeName, ignoreCase = true)
-            .replace("{task}", safeTask, ignoreCase = true)
-            .replace("{activity}", safeActivity, ignoreCase = true)
-            .replace("{streak}", streakDays.coerceAtLeast(0).toString(), ignoreCase = true)
+        return normalized
+            .replace("@name", safeName, ignoreCase = true)
+            .replace("@task", safeTask, ignoreCase = true)
+            .replace("@activity", safeActivity, ignoreCase = true)
+            .replace("@streak", streakDays.coerceAtLeast(0).toString(), ignoreCase = true)
     }
 
     fun getCustomAppBlockOverride(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_APP_BLOCK_TEMPLATE, "")?.trim().orEmpty()
+        return normalizeTokens(prefs.getString(KEY_APP_BLOCK_TEMPLATE, "")?.trim().orEmpty())
     }
 
     fun setAppBlockTemplate(context: Context, template: String) {

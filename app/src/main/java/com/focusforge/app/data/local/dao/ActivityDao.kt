@@ -36,6 +36,18 @@ interface ActivityDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertLog(log: ActivityLogEntity): Long
 
+    @Query("SELECT * FROM activity_logs WHERE activityId = :activityId AND date = :date AND deleted = 0 ORDER BY createdAt DESC")
+    suspend fun getLogsForActivityOnDate(activityId: Long, date: String): List<ActivityLogEntity>
+
+    @Query("UPDATE activity_logs SET deleted = 1, updatedAt = :now WHERE id = :logId")
+    suspend fun softDeleteLog(logId: Long, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE activity_logs SET minutes = :minutes, updatedAt = :now WHERE id = :logId")
+    suspend fun updateLogMinutes(logId: Long, minutes: Int?, now: Long = System.currentTimeMillis())
+
+    @Query("UPDATE activity_logs SET deleted = 1, updatedAt = :now WHERE blockRunId = :blockRunId AND source = 'EVENT_AUTO' AND deleted = 0")
+    suspend fun softDeleteAutoLogsForBlockRun(blockRunId: Long, now: Long = System.currentTimeMillis())
+
     @Query("SELECT * FROM activity_goal_history WHERE deleted = 0 AND weekStart = :weekStart")
     fun getGoalHistoryForWeek(weekStart: String): Flow<List<ActivityGoalHistoryEntity>>
 

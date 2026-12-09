@@ -9,6 +9,7 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -91,6 +92,7 @@ import java.util.Calendar
 @Composable
 fun BlockEditorScreen(
     createKind: CreateItemKind,
+    openedFromQuickAdd: Boolean = false,
     eventState: BlockEditorState,
     taskState: TaskDraftState,
     activityState: ActivityDraftState,
@@ -133,51 +135,40 @@ fun BlockEditorScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = {
-                    Text(
-                        when {
-                            isEditingEvent -> "Edit Time Block"
-                            isEditingTask -> "Edit Task"
-                            isEditingActivity -> "Edit Activity"
-                            else -> "New ${createKind.label}"
-                        }
-                    )
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = when {
+                    isEditingEvent -> "Edit Time Block"
+                    isEditingTask -> "Edit Task"
+                    isEditingActivity -> "Edit Activity"
+                    else -> "New ${createKind.label}"
                 },
-                navigationIcon = {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                actions = {
-                    Button(
+                compactTitle = true,
+                onBackClick = onDismiss,
+                action = {
+                    com.focusforge.app.ui.components.ForgeActionPill(
+                        text = "Save",
+                        isPrimary = true,
                         onClick = {
                             when (createKind) {
                                 CreateItemKind.TASK -> onSaveTask()
                                 CreateItemKind.EVENT -> onSaveEvent()
                                 CreateItemKind.ACTIVITY -> onSaveActivity()
                             }
-                        },
-                        modifier = Modifier.padding(end = 12.dp)
-                    ) {
-                        Text("Save")
-                    }
+                        }
+                    )
                 }
             )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             Spacer(modifier = Modifier.height(2.dp))
 
             if (!isEditingAny) {
@@ -251,6 +242,53 @@ fun BlockEditorScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+            }
+
+            if (!openedFromQuickAdd && createKind != CreateItemKind.EVENT) {
+                Surface(
+                    tonalElevation = 4.dp,
+                    shadowElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.screenPaddingHorizontal, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(0.36f)
+                        ) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                when (createKind) {
+                                    CreateItemKind.TASK -> onSaveTask()
+                                    CreateItemKind.EVENT -> onSaveEvent()
+                                    CreateItemKind.ACTIVITY -> onSaveActivity()
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = com.focusforge.app.ui.theme.Emerald600),
+                            modifier = Modifier.weight(0.64f)
+                        ) {
+                            Text(
+                                text = when {
+                                    isEditingTask -> "Update Task"
+                                    isEditingActivity -> "Update Activity"
+                                    createKind == CreateItemKind.TASK -> "Save Task"
+                                    else -> "Save Activity"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -354,6 +392,18 @@ private fun TaskCreationForm(
         label = { Text("Place (Optional)") },
         placeholder = { Text("e.g., Study desk, Office") },
         singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    OutlinedTextField(
+        value = state.nextSteps,
+        onValueChange = { valStr -> onUpdate { it.copy(nextSteps = valStr) } },
+        label = { Text("Next Steps / Notes (Optional)") },
+        placeholder = { Text("e.g., Review notes, solve 5 problems") },
+        singleLine = false,
+        minLines = 2,
+        maxLines = 4,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     )
@@ -485,6 +535,15 @@ private fun TaskCreationForm(
                             onStartChanged = { m -> onUpdate { it.copy(blockStartMinute = m) } },
                             onEndChanged = { m -> onUpdate { it.copy(blockEndMinute = m) } }
                         )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(30 to "+30m", 60 to "+1h", 120 to "+2h").forEach { (mins, lbl) ->
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onUpdate { it.copy(blockEndMinute = (it.blockStartMinute + mins) % 1440) } },
+                                    label = { Text(lbl) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -642,7 +701,6 @@ private fun ActivityCreationForm(
     }
 
     if (state.goalType == ActivityGoalType.AVOID_ZERO) {
-        val isPrivateVault = state.goalValue != -1
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
@@ -650,7 +708,7 @@ private fun ActivityCreationForm(
         ) {
             Column(
                 modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
                     text = "ZERO DONE GOAL: Track clean days (0 slips) with craving-breaker & identity nudges.",
@@ -658,23 +716,11 @@ private fun ActivityCreationForm(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Lock in Private Vault (Biometric / PIN)",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Switch(
-                        checked = isPrivateVault,
-                        onCheckedChange = { locked ->
-                            onUpdate { it.copy(goalValue = if (locked) 0 else -1) }
-                        }
-                    )
-                }
+                Text(
+                    text = "Always hidden from regular lists, widgets, and pickers. Double-tap the \"Activities\" tab (or summary banner) to open via Biometric / PIN.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     } else if (state.goalType != ActivityGoalType.NONE) {
@@ -738,6 +784,20 @@ private fun ActivityCreationForm(
                 onClick = { onUpdate { it.copy(goalValue = it.goalValue + step) } }
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Increase")
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val presets = if (isMinutes) {
+                listOf(15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h", 300 to "5h")
+            } else {
+                listOf(1 to "1x", 3 to "3x", 5 to "5x", 7 to "7x", 10 to "10x")
+            }
+            presets.forEach { (presetVal, lbl) ->
+                FilterChip(
+                    selected = state.goalValue == presetVal,
+                    onClick = { onUpdate { it.copy(goalValue = presetVal) } },
+                    label = { Text(lbl) }
+                )
             }
         }
 
@@ -1427,7 +1487,7 @@ private fun EventCreationForm(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Advanced Policy", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Shield ${effShield.name} • Distraction ${if (effDns) "ON" else "OFF"}",
+                            text = "Shield ${effShield.name} • DNS VPN ${if (effDns) "ON" else "OFF"}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1435,6 +1495,9 @@ private fun EventCreationForm(
                     Icon(if (showAdvanced) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
                 }
                 AnimatedVisibility(visible = showAdvanced) {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val isDnsVpnRunning by com.focusforge.app.enforcement.DnsVpnService.isVpnRunning.collectAsState()
+                    val emeraldAccent = com.focusforge.app.ui.theme.Emerald500
                     Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
@@ -1451,11 +1514,55 @@ private fun EventCreationForm(
                             }
                         }
                         BooleanOverrideRow(
-                            label = "DNS Distraction Filter",
+                            label = "DNS Filter (Local VPN)",
                             defaultValue = state.blockType.defaultDnsDistraction,
                             currentOverride = state.overrideDnsDistraction,
                             onSelect = { v -> onUpdate { it.copy(overrideDnsDistraction = v) } }
                         )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = emeraldAccent.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, emeraldAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isDnsVpnRunning) "Local DNS VPN: Active" else "Local DNS VPN: Off",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isDnsVpnRunning) emeraldAccent else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (!isDnsVpnRunning) {
+                                        TextButton(
+                                            onClick = {
+                                                val prep = android.net.VpnService.prepare(context)
+                                                if (prep == null) {
+                                                    com.focusforge.app.enforcement.DnsVpnService.start(context)
+                                                } else {
+                                                    runCatching { context.startActivity(prep) }
+                                                }
+                                            },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Text("Turn ON VPN", fontWeight = FontWeight.Bold, color = emeraldAccent)
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Blocks distraction apps (${state.selectedBlockedApps.size} selected) & distracting/adult sites. Need an app or site during focus? Add it to your Allowlist in Shield → Web & Adult Shield → Custom Block & Allowlist.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         BooleanOverrideRow(
                             label = "Auto-Start Timer",
                             defaultValue = state.blockType.defaultTimerAutoSuggest,
@@ -1748,10 +1855,10 @@ private fun ReminderPickerRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 listOf(
-                    "+ Name" to "{name}",
-                    "+ Streak" to "{streak}-day streak",
-                    "+ Block" to "{task}",
-                    "+ Skip Nudge" to "Don't skip {task} — protect your {streak}-day streak!"
+                    "+ Name" to "@name",
+                    "+ Streak" to "@streak-day streak",
+                    "+ Block" to "@task",
+                    "+ Skip Nudge" to "Don't skip @task — protect your @streak-day streak!"
                 ).forEach { (chipLabel, token) ->
                     FilterChip(
                         selected = false,

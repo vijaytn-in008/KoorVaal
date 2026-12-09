@@ -29,6 +29,15 @@ import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Security
 import android.net.VpnService
 import com.focusforge.app.service.NotificationSilenceManager
+import com.focusforge.app.ui.components.ForgeActionPill
+import com.focusforge.app.ui.components.ForgeButton
+import com.focusforge.app.ui.components.ForgeButtonStyle
+import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.components.ForgeChip
+import com.focusforge.app.ui.components.adaptiveAccentTextColor
+import com.focusforge.app.ui.theme.Emerald500
+import com.focusforge.app.ui.theme.GlassLevel
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -84,51 +93,36 @@ fun PermissionsScreen(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text("Shield Permissions") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                }
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = "Shield Permissions",
+                compactTitle = true,
+                onBackClick = onNavigateBack
             )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             Spacer(modifier = Modifier.height(4.dp))
 
             // Explanation card
-            Card(
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                ),
-                shape = RoundedCornerShape(16.dp)
-            ) {
+            ForgeCard(level = GlassLevel.SUBTLE, accentColor = Emerald500) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(spacing.cardPadding),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Security,
                         contentDescription = null,
-                        modifier = Modifier.size(32.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                        modifier = Modifier.size(30.dp),
+                        tint = adaptiveAccentTextColor(Emerald500, MaterialTheme.colorScheme.background.luminance() < 0.5f)
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
                     Text(
                         text = "KoorVaal runs 100% locally. These permissions are required only to detect when you launch a blocked app and show the Back to Work overlay.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -194,13 +188,9 @@ fun PermissionsScreen(
                 var selectedDndMode by remember {
                     mutableStateOf(NotificationSilenceManager.getDndMode(context))
                 }
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                ForgeCard(level = GlassLevel.SUBTLE) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(spacing.cardPadding),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
@@ -214,16 +204,18 @@ fun PermissionsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         com.focusforge.app.service.DndFilterMode.entries.forEach { mode ->
-                            androidx.compose.material3.FilterChip(
+                            ForgeChip(
+                                label = mode.label,
                                 selected = selectedDndMode == mode,
                                 onClick = {
                                     selectedDndMode = mode
                                     NotificationSilenceManager.setDndMode(context, mode)
                                 },
-                                label = { Text(mode.label) }
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        androidx.compose.material3.OutlinedButton(
+                        ForgeButton(
+                            text = "Choose Allowed Calls & Apps in Android DND",
                             onClick = {
                                 try {
                                     context.startActivity(NotificationSilenceManager.getPrioritySettingsIntent())
@@ -233,10 +225,9 @@ fun PermissionsScreen(
                                     } catch (_: Exception) {}
                                 }
                             },
+                            style = ForgeButtonStyle.SECONDARY,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Choose Allowed Calls & Apps in Android DND")
-                        }
+                        )
                     }
                 }
             }
@@ -260,18 +251,16 @@ fun PermissionsScreen(
             Spacer(modifier = Modifier.height(8.dp))
 
             if (state.allGranted) {
-                Button(
+                ForgeButton(
+                    text = "All Permissions Granted — Done",
                     onClick = onNavigateBack,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("All Permissions Granted — Done")
-                }
+                    glow = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 }
@@ -284,19 +273,16 @@ fun PermissionItemCard(
     isGranted: Boolean,
     onGrantClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isGranted)
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-            else
-                MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isGranted) Emerald500 else MaterialTheme.colorScheme.outline
+    ForgeCard(
+        level = if (isGranted) GlassLevel.STANDARD else GlassLevel.SUBTLE,
+        accentColor = accent,
+        borderColor = if (isGranted) Emerald500.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outline
     ) {
         Column(
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier.padding(spacing.cardPadding)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically
@@ -305,7 +291,7 @@ fun PermissionItemCard(
                     imageVector = icon,
                     contentDescription = null,
                     modifier = Modifier.size(24.dp),
-                    tint = if (isGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (isGranted) adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
@@ -320,7 +306,7 @@ fun PermissionItemCard(
                         .size(28.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isGranted) MaterialTheme.colorScheme.primaryContainer
+                            if (isGranted) Emerald500.copy(alpha = if (isDark) 0.22f else 0.14f)
                             else MaterialTheme.colorScheme.errorContainer
                         ),
                     contentAlignment = Alignment.Center
@@ -329,7 +315,7 @@ fun PermissionItemCard(
                         imageVector = if (isGranted) Icons.Default.Check else Icons.Default.Close,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp),
-                        tint = if (isGranted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                        tint = if (isGranted) adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             }
@@ -344,13 +330,11 @@ fun PermissionItemCard(
 
             if (!isGranted) {
                 Spacer(modifier = Modifier.height(12.dp))
-                OutlinedButton(
+                ForgeActionPill(
+                    text = "Grant in Settings",
                     onClick = onGrantClick,
-                    modifier = Modifier.align(Alignment.End),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text("Grant in Settings")
-                }
+                    modifier = Modifier.align(Alignment.End)
+                )
             }
         }
     }

@@ -18,7 +18,8 @@ enum class ActivityGoalType {
 enum class ActivityLogSource {
     EVENT_AUTO,
     QUICK_TAP,
-    TIMER
+    TIMER,
+    RESISTED
 }
 
 @Entity(tableName = "activities")

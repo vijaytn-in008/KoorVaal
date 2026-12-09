@@ -64,4 +64,57 @@ class TimerAndHomeTest {
         assertEquals(2, stats.last().sessionCount)
         assertEquals(60, stats[4].deepMinutes)
     }
+
+    @Test
+    fun `ReminderMessageFormatter formats clean @tokens and normalizes legacy braces without UI brackets`() {
+        val formatted = com.focusforge.app.util.ReminderMessageFormatter.format(
+            template = "Hey @name, protect your @streak-day streak on @task",
+            userName = "Vijay",
+            taskOrBlock = "Algorithms",
+            activity = "Study",
+            streakDays = 7
+        )
+        assertEquals("Hey Vijay, protect your 7-day streak on Algorithms", formatted)
+
+        val legacyFormatted = com.focusforge.app.util.ReminderMessageFormatter.format(
+            template = "{name}, do {task} ({streak}d)",
+            userName = "Vijay",
+            taskOrBlock = "Math",
+            activity = "Math",
+            streakDays = 3
+        )
+        assertEquals("Vijay, do Math (3d)", legacyFormatted)
+        assertEquals(
+            "Partial • In Progress • Next: Review",
+            com.focusforge.app.util.ReminderMessageFormatter.cleanDisplayTopic("[Partial • In Progress] Next: Review")
+        )
+    }
+
+    @Test
+    fun `DailyNoteEntry formats cleanly for copy and tracks word count and long note state`() {
+        val shortNote = com.focusforge.app.data.repository.DailyNoteEntry(
+            id = "n1",
+            dateKey = "2026-12-09",
+            topic = "Win",
+            text = "Finished module 1",
+            createdAt = 1_700_000_000_000L
+        )
+        assertEquals(3, shortNote.wordCount)
+        assertEquals(false, shortNote.isLongNote)
+
+        val longNote = com.focusforge.app.data.repository.DailyNoteEntry(
+            id = "n2",
+            dateKey = "2026-12-09",
+            title = "System Design Notes",
+            topic = "Study",
+            tags = listOf("architecture", "cache"),
+            text = "• Read-through cache\n☐ Write benchmark",
+            createdAt = 1_700_000_000_000L
+        )
+        assertEquals(true, longNote.isLongNote)
+        val copied = com.focusforge.app.data.repository.DailyNotesStorage.formatForCopy(longNote)
+        assertEquals(true, copied.contains("System Design Notes"))
+        assertEquals(true, copied.contains("Topic: Study"))
+        assertEquals(true, copied.contains("#architecture #cache"))
+    }
 }

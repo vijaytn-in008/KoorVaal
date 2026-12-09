@@ -1,6 +1,9 @@
 package com.focusforge.app.scheduling
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class SkipRecord(
     val blockId: Long,
@@ -16,6 +19,9 @@ data class SkipRecord(
 object SkippedBlockStorage {
     private const val PREFS_NAME = "focusforge_skipped_blocks"
     private const val KEY_SKIP_REASONS = "skip_reasons_json"
+
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision.asStateFlow()
 
     fun isDaySkipped(context: Context, dateKey: String): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -34,6 +40,7 @@ object SkippedBlockStorage {
             true
         }
         prefs.edit().putStringSet("skip_whole_days", current).apply()
+        _revision.value += 1
         return nowSkipped
     }
 
@@ -73,6 +80,7 @@ object SkippedBlockStorage {
             .putStringSet("skip_$blockId", current)
             .putString(KEY_SKIP_REASONS, filtered.toString())
             .apply()
+        _revision.value += 1
     }
 
     fun clearSkipForDate(context: Context, blockId: Long, dateKey: String) {
@@ -81,6 +89,7 @@ object SkippedBlockStorage {
         val current = (prefs.getStringSet("skip_$blockId", emptySet()) ?: emptySet()).toMutableSet()
         current.remove(dateKey)
         prefs.edit().putStringSet("skip_$blockId", current).apply()
+        _revision.value += 1
     }
 
     fun toggleSkipForDate(context: Context, blockId: Long, dateKey: String): Boolean {
@@ -143,6 +152,17 @@ object SkippedBlockStorage {
         val current = (prefs.getStringSet("started_$blockId", emptySet()) ?: emptySet()).toMutableSet()
         current.add(dateKey)
         prefs.edit().putStringSet("started_$blockId", current).apply()
+        _revision.value += 1
+    }
+
+    fun clearBlockStarted(context: Context, blockId: Long, dateKey: String) {
+        if (blockId <= 0L) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = (prefs.getStringSet("started_$blockId", emptySet()) ?: emptySet()).toMutableSet()
+        if (current.remove(dateKey)) {
+            prefs.edit().putStringSet("started_$blockId", current).apply()
+            _revision.value += 1
+        }
     }
 
     fun isBlockStartedOnDate(context: Context, blockId: Long, dateKey: String): Boolean {

@@ -71,6 +71,7 @@ fun DayDetailView(
     onToggleEnabled: (TimeBlockEntity) -> Unit,
     onStartTimerForBlock: (TimeBlockEntity) -> Unit,
     onTickTask: (TaskEntity) -> Unit,
+    onSetBlockStatusForToday: (TimeBlockEntity, com.focusforge.app.data.local.entity.BlockAttendance) -> Unit = { _, _ -> },
     blockRunsById: Map<Long, com.focusforge.app.data.local.entity.BlockRunEntity> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
@@ -417,6 +418,28 @@ fun DayDetailView(
                                 }
 
                                 Spacer(modifier = Modifier.height(6.dp))
+                                if (selectedDayIso == todayIso) {
+                                    val curAtt = blockRunsById[block.id]?.attendance
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        listOf(
+                                            com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED to "✓ Done",
+                                            com.focusforge.app.data.local.entity.BlockAttendance.PARTLY to "◐ Partial",
+                                            com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED to "✕ Not Done",
+                                            com.focusforge.app.data.local.entity.BlockAttendance.UNANSWERED to "Reset"
+                                        ).forEach { (att, lbl) ->
+                                            val sel = !isSkippedOnDay && curAtt == att.name
+                                            androidx.compose.material3.FilterChip(
+                                                selected = sel,
+                                                onClick = { onSetBlockStatusForToday(block, att) },
+                                                label = { Text(lbl) }
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                }
                                 androidx.compose.material3.FilterChip(
                                     selected = isSkippedOnDay,
                                     onClick = {

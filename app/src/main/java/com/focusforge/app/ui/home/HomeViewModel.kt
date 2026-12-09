@@ -44,6 +44,12 @@ data class DailyFocusStat(
     val totalMinutes: Int get() = deepMinutes + shallowMinutes
 }
 
+data class FrequentAppSuggestion(
+    val packageName: String,
+    val appName: String,
+    val minutesToday: Int
+)
+
 data class QuickTapActivityStat(
     val id: Long,
     val name: String,
@@ -52,11 +58,24 @@ data class QuickTapActivityStat(
     val todayCountOrMinutes: Int
 )
 
+data class BadActivityShareItem(
+    val id: Long,
+    val name: String,
+    val slipsToday: Int,
+    val resistedToday: Int,
+    val totalSlips: Int,
+    val totalResisted: Int
+)
+
 data class HomeUiState(
     val userName: String = "",
     val userRole: String = "Student",
+    val userGoal: String = "",
+    val currentWorking: String = "",
     val isOnboardingCompleted: Boolean = true,
     val showBotGuide: Boolean = false,
+    val showUpdateGuide: Boolean = false,
+    val topFrequentApps: List<FrequentAppSuggestion> = emptyList(),
     val todayDeepMinutes: Int = 0,
     val todayTotalMinutes: Int = 0,
     val todaySessions: List<Session> = emptyList(),
@@ -83,6 +102,10 @@ data class HomeUiState(
     val completedBlocks30d: Int = 0,
     val completedTaskTitles: List<String> = emptyList(),
     val activeActivityNames: List<String> = emptyList(),
+    val notDoneBlockLabelsToday: List<String> = emptyList(),
+    val notDoneTaskTitles: List<String> = emptyList(),
+    val notDoneActivityLabels: List<String> = emptyList(),
+    val badActivityShareItems: List<BadActivityShareItem> = emptyList(),
     val quickTapActivities: List<QuickTapActivityStat> = emptyList(),
     val weekCompletedIsoDays: Set<Int> = emptySet(),
     val totalFocusHours: Double = 0.0,
@@ -102,20 +125,22 @@ data class HomeUiState(
 class HomeViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val appContext: android.content.Context,
     sessionRepository: SessionRepository,
-    blockedAppRepository: BlockedAppRepository,
+    private val blockedAppRepository: BlockedAppRepository,
     private val screenTimeRepository: ScreenTimeRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
-    policyStore: PolicyStore,
+    private val policyStore: PolicyStore,
     policyBridge: PolicyBridge,
     blockRunDao: BlockRunDao,
     taskDao: TaskDao,
     private val activityDao: ActivityDao,
-    timeBlockDao: com.focusforge.app.data.local.dao.TimeBlockDao,
+    private val timeBlockDao: com.focusforge.app.data.local.dao.TimeBlockDao,
     private val backupRestoreManager: com.focusforge.app.data.repository.BackupRestoreManager
 ) : ViewModel() {
 
     private val _manualShowBotGuide = MutableStateFlow<Boolean?>(null)
+    private val _dismissedUpdateGuide = MutableStateFlow(false)
     private val _screenTimeState = MutableStateFlow<Pair<Int, String?>>(0 to null)
+    private val _frequentAppsState = MutableStateFlow<List<FrequentAppSuggestion>>(emptyList())
 
     private val sevenDaysAgoMillis: Long
         get() = Calendar.getInstance().apply {
@@ -147,6 +172,19 @@ class HomeViewModel @Inject constructor(
             try {
                 val summary = screenTimeRepository.getTodayScreenTimeSummary()
                 _screenTimeState.value = summary.totalScreenTimeMinutes to summary.topApp?.appName
+                val topApps = summary.appUsageList
+                    .filter { it.packageName != appContext.packageName && it.totalMinutes > 0 }
+                    .take(5)
+                    .map {
+                        FrequentAppSuggestion(
+                            packageName = it.packageName,
+                            appName = it.appName,
+                            minutesToday = it.totalMinutes
+                        )
+                    }
+                if (topApps.isNotEmpty()) {
+                    _frequentAppsState.value = topApps
+                }
             } catch (_: Exception) {
                 // Keep existing state if UsageStats not granted
             }
@@ -183,8 +221,9 @@ class HomeViewModel @Inject constructor(
             _manualShowBotGuide,
             policyBridge.activeBlock,
             policyBridge.nextBlock,
-            policyBridge.nextBlockStartMillis
-        ) { isManual, activeBlock, nextBlock, nextStart ->
+            policyBridge.nextBlockStartMillis,
+            com.focusforge.app.scheduling.SkippedBlockStorage.revision
+        ) { isManual, activeBlock, nextBlock, nextStart, _ ->
             ScheduleBundle(isManual, activeBlock, nextBlock, nextStart)
         },
         combine(
@@ -260,7 +299,10 @@ class HomeViewModel @Inject constructor(
             topActivityTodayCount = topActTodayCount,
             topActivityGoalValue = topActiveActivity?.goalValue ?: 0
         )
-        val quickTapList = activities.filter { !it.deleted && !it.archived }.map { act ->
+        val quickTapList = activities.filter {
+            !it.deleted && !it.archived &&
+                it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+        }.map { act ->
             val todayLogs = activityLogs.filter { !it.deleted && it.activityId == act.id && it.date == todayStr }
             val value = if (act.goalType.startsWith("MINUTES_")) todayLogs.sumOf { it.minutes ?: 0 } else todayLogs.size
             QuickTapActivityStat(
@@ -282,9 +324,66 @@ class HomeViewModel @Inject constructor(
         val blocks7d = attendedRuns.count { it.date >= weekCutoffStr }
         val blocks30d = attendedRuns.count { it.date >= monthCutoffStr }
         val doneTasks = tasks.filter { !it.deleted && it.status == TaskStatus.DONE.name }.map { it.title }
+        val openTasks = tasks.filter {
+            !it.deleted && it.status != TaskStatus.DONE.name &&
+                (it.dueDate == null || it.dueDate <= todayStr)
+        }.map { it.title }
         val activityNames = activities
             .filter { !it.deleted && !it.archived && it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name }
             .map { it.name }
+
+        val nowMs = System.currentTimeMillis()
+        val todayIso = com.focusforge.app.scheduling.OccurrenceEngine.calendarDayToIso(
+            Calendar.getInstance().apply { timeInMillis = nowMs }.get(Calendar.DAY_OF_WEEK)
+        )
+        val todayBlocks = com.focusforge.app.scheduling.OccurrenceEngine().blocksForDay(allBlocks, todayIso, todayStr)
+            .filter {
+                val t = com.focusforge.app.scheduling.BlockType.fromStringOrDefault(it.blockType)
+                it.isEnabled && t != com.focusforge.app.scheduling.BlockType.BREAK &&
+                    t != com.focusforge.app.scheduling.BlockType.SHORT_BREAK &&
+                    t != com.focusforge.app.scheduling.BlockType.SLEEP
+            }
+        val todayRunByBlockId = runs.filter { !it.deleted && it.date == todayStr }.associateBy { it.blockId }
+        val notDoneBlocks = todayBlocks.mapNotNull { blk ->
+            val skipped = com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(appContext, blk.id, todayStr)
+            val run = todayRunByBlockId[blk.id]
+            when {
+                skipped -> "${blk.name} (Skipped)"
+                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED.name -> null
+                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.PARTLY.name -> "${blk.name} (Partial)"
+                run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED.name -> "${blk.name} (Not Done)"
+                else -> "${blk.name} (Pending)"
+            }
+        }
+
+        val notDoneActivities = activities.filter {
+            !it.deleted && !it.archived && it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+        }.mapNotNull { act ->
+            val (pStart, pEnd, periodLbl) = com.focusforge.app.scheduling.ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
+            val prog = com.focusforge.app.scheduling.ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd)
+            val goal = act.goalValue ?: 0
+            val isMin = act.goalType.startsWith("MINUTES_")
+            val unitSuffix = if (isMin) "m" else ""
+            when {
+                goal > 0 && prog < goal -> "${act.name} ($prog/$goal$unitSuffix $periodLbl)"
+                goal <= 0 && prog == 0 -> "${act.name} (0 $periodLbl)"
+                else -> null
+            }
+        }
+
+        val badShareItems = activities.filter {
+            !it.deleted && !it.archived && it.goalType == com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+        }.map { act ->
+            val (pStart, pEnd, _) = com.focusforge.app.scheduling.ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
+            BadActivityShareItem(
+                id = act.id,
+                name = act.name,
+                slipsToday = com.focusforge.app.scheduling.ActivityProgressCalculator.computeWeeklyProgress(act, activityLogs, pStart, pEnd),
+                resistedToday = com.focusforge.app.scheduling.ActivityProgressCalculator.computeResistedCount(act, activityLogs, pStart, pEnd),
+                totalSlips = com.focusforge.app.scheduling.ActivityProgressCalculator.computeTotalSlips(act, activityLogs),
+                totalResisted = com.focusforge.app.scheduling.ActivityProgressCalculator.computeTotalResisted(act, activityLogs)
+            )
+        }
 
         val (curWeekStart, curWeekEnd) = com.focusforge.app.scheduling.ActivityProgressCalculator.weekBounds(System.currentTimeMillis())
         val weekIsoDays = buildSet<Int> {
@@ -308,11 +407,17 @@ class HomeViewModel @Inject constructor(
             }
         }
 
+        val showUpdate = onboardingCompleted &&
+            !_dismissedUpdateGuide.value &&
+            userPreferencesRepository.getLastSeenGuideVersion() < CURRENT_GUIDE_VERSION
+
         HomeUiState(
             userName = userName,
             userRole = userRole.ifBlank { "Student" },
             isOnboardingCompleted = onboardingCompleted,
             showBotGuide = showGuide,
+            showUpdateGuide = showUpdate,
+            topFrequentApps = _frequentAppsState.value,
             todayDeepMinutes = sess.deep,
             todayTotalMinutes = sess.total,
             todaySessions = sess.sessions,
@@ -339,6 +444,10 @@ class HomeViewModel @Inject constructor(
             completedBlocks30d = blocks30d,
             completedTaskTitles = doneTasks,
             activeActivityNames = activityNames,
+            notDoneBlockLabelsToday = notDoneBlocks,
+            notDoneTaskTitles = openTasks,
+            notDoneActivityLabels = notDoneActivities,
+            badActivityShareItems = badShareItems,
             quickTapActivities = quickTapList,
             weekCompletedIsoDays = weekIsoDays,
             totalFocusHours = totalFocusHours,
@@ -359,6 +468,62 @@ class HomeViewModel @Inject constructor(
     fun saveUserRole(role: String) {
         viewModelScope.launch {
             userPreferencesRepository.setUserRole(role)
+        }
+    }
+
+    fun saveUserGoal(goal: String) {
+        viewModelScope.launch {
+            userPreferencesRepository.setUserGoal(goal)
+        }
+    }
+
+    fun saveCurrentWorking(working: String) {
+        viewModelScope.launch {
+            userPreferencesRepository.setCurrentWorking(working)
+        }
+    }
+
+    fun dismissUpdateGuide() {
+        _dismissedUpdateGuide.value = true
+        userPreferencesRepository.setLastSeenGuideVersion(CURRENT_GUIDE_VERSION)
+    }
+
+    fun startOnboardingTwoMinuteQuest(
+        selectedApps: List<FrequentAppSuggestion>,
+        subject: String
+    ) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            selectedApps.forEach { app ->
+                blockedAppRepository.setAppBlocked(
+                    packageName = app.packageName,
+                    appName = app.appName,
+                    isBlocked = true
+                )
+            }
+            if (selectedApps.isNotEmpty()) {
+                policyStore.setActiveProfile(com.focusforge.app.data.model.BlockingProfile.RELAXED)
+                AppBlockerService.start(appContext)
+            }
+            val cal = Calendar.getInstance()
+            val startMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            val endMin = (startMin + 2).coerceAtMost(24 * 60 - 1)
+            val todayKey = com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(now)
+            val isoDay = com.focusforge.app.scheduling.OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
+            timeBlockDao.insertBlock(
+                com.focusforge.app.data.local.entity.TimeBlockEntity(
+                    name = subject.ifBlank { "First 2m Deep Focus" },
+                    blockType = com.focusforge.app.scheduling.BlockType.DEEP_WORK.name,
+                    daysOfWeek = isoDay.toString(),
+                    startMinuteOfDay = startMin,
+                    endMinuteOfDay = endMin,
+                    specificDate = todayKey,
+                    isEnabled = true
+                )
+            )
+            userPreferencesRepository.setLastSeenGuideVersion(CURRENT_GUIDE_VERSION)
+            userPreferencesRepository.setOnboardingCompleted(true)
+            _manualShowBotGuide.value = false
         }
     }
 
@@ -496,6 +661,8 @@ class HomeViewModel @Inject constructor(
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     companion object {
+        const val CURRENT_GUIDE_VERSION = 6
+
         /**
          * Builds a 7-day breakdown (oldest to Today) from [sessions] without altering any stored data.
          */

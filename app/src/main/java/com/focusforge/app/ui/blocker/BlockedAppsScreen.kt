@@ -1,6 +1,11 @@
 package com.focusforge.app.ui.blocker
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -50,18 +55,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,10 +94,20 @@ import com.focusforge.app.data.model.AppCategoryMedium
 import com.focusforge.app.data.local.dao.AppAttemptCount
 import com.focusforge.app.data.local.entity.BlockedAppAttemptEntity
 import com.focusforge.app.data.local.entity.EmergencyBypassLogEntity
+import com.focusforge.app.ui.components.ForgeButton
+import com.focusforge.app.ui.components.ForgeButtonStyle
 import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.components.ForgeInfoBanner
 import com.focusforge.app.ui.components.ForgeStatusPill
+import com.focusforge.app.ui.components.ForgeSwitch
 import com.focusforge.app.ui.components.StrictWeakeningGateDialog
-import com.focusforge.app.ui.theme.Emerald500
+import com.focusforge.app.ui.components.adaptiveAccentTextColor
+import com.focusforge.app.ui.theme.GlassLevel
+import com.focusforge.app.ui.theme.LocalResolvedEffects
+import com.focusforge.app.ui.theme.LocalSanctuaryRadii
+import com.focusforge.app.ui.theme.LocalSanctuarySpacing
+import com.focusforge.app.ui.theme.ResolvedEffects
+import com.focusforge.app.ui.theme.Sky500
 import com.focusforge.app.util.TimeUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,7 +118,7 @@ fun BlockedAppsScreen(
     viewModel: BlockedAppsViewModel
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Auto-refresh permission status whenever user returns from Settings
@@ -126,34 +143,55 @@ fun BlockedAppsScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text("App Shield") },
-                actions = {
-                    IconButton(onClick = onNavigateToProtection) {
-                        Icon(
-                            imageVector = Icons.Default.Public,
-                            contentDescription = "DNS Protection"
-                        )
-                    }
-                    IconButton(onClick = onNavigateToPermissions) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = "Shield Permissions"
-                        )
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = "App Shield",
+                subtitle = "Distraction & screen time guard",
+                action = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = onNavigateToProtection,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(spacing.minTapTarget),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Public,
+                                    contentDescription = "DNS Protection",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onNavigateToPermissions,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(spacing.minTapTarget),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = "Shield Permissions",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
             )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
             // Master Blocker Switch Header
             BlockerMasterHeader(
                 isRunning = uiState.isBlockerRunning,
@@ -339,19 +377,15 @@ fun BlockerMasterHeader(
     onNavigateToPermissions: () -> Unit,
     onNavigateToProtection: () -> Unit
 ) {
+    val spacing = LocalSanctuarySpacing.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     ForgeCard(
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-        containerColor = if (isRunning)
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        else
-            MaterialTheme.colorScheme.surface,
-        borderColor = if (isRunning)
-            Emerald500.copy(alpha = 0.45f)
-        else
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+        modifier = Modifier.padding(horizontal = spacing.screenPaddingHorizontal, vertical = 10.dp),
+        level = if (isRunning) GlassLevel.HERO else GlassLevel.STANDARD,
+        accentColor = if (isRunning) Emerald500 else MaterialTheme.colorScheme.outline
     ) {
         Column(
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier.padding(spacing.cardPadding)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -361,7 +395,7 @@ fun BlockerMasterHeader(
                     imageVector = if (isRunning) Icons.Default.Shield else Icons.Default.Block,
                     contentDescription = null,
                     modifier = Modifier.size(30.dp),
-                    tint = if (isRunning) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (isRunning) adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -390,19 +424,10 @@ fun BlockerMasterHeader(
                     )
                 }
 
-                Switch(
+                ForgeSwitch(
                     checked = isRunning,
                     onCheckedChange = { onToggleService() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = androidx.compose.ui.graphics.Color.White,
-                        checkedTrackColor = Emerald500,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline
-                    ),
-                    thumbContent = if (isRunning) {
-                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
-                    } else null
+                    contentDescription = "Toggle App Shield"
                 )
             }
 
@@ -434,88 +459,63 @@ fun BlockerMasterHeader(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedButton(
+            Spacer(modifier = Modifier.height(8.dp))
+            ForgeButton(
+                text = "Web & Adult Shield (DNS Filter)",
                 onClick = onNavigateToProtection,
+                style = ForgeButtonStyle.SECONDARY,
+                leadingIcon = Icons.Default.Public,
                 modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Web & Adult Shield (DNS Filter)")
-            }
+            )
 
             if (needsPermissions) {
                 Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    shape = RoundedCornerShape(8.dp)
+                ForgeCard(
+                    level = GlassLevel.SUBTLE,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(10.dp),
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
                             modifier = Modifier.size(20.dp),
-                            tint = MaterialTheme.colorScheme.onErrorContainer
+                            tint = MaterialTheme.colorScheme.error
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Permissions Required",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                             Text(
                                 text = "Usage Access & Display Over Apps needed for shield to intercept.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        OutlinedButton(
-                            onClick = onNavigateToPermissions,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text("Grant", style = MaterialTheme.typography.labelSmall)
-                        }
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "Grant",
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = onNavigateToPermissions
+                        )
                     }
                 }
             }
 
             if (isBypassActive) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
-                    ),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Emergency bypass active: ${bypassRemainingSeconds}s remaining",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(10.dp))
+                ForgeInfoBanner(
+                    text = "Emergency bypass active: ${bypassRemainingSeconds}s remaining",
+                    accentColor = MaterialTheme.colorScheme.error,
+                    icon = Icons.Default.Warning
+                )
             }
         }
     }
@@ -526,20 +526,10 @@ fun AppItemRow(
     app: SelectableApp,
     onToggle: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (app.isBlocked)
-                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-            else
-                MaterialTheme.colorScheme.surface
-        ),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+    ForgeCard(
+        level = GlassLevel.SUBTLE,
+        accentColor = if (app.isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+        borderColor = if (app.isBlocked) MaterialTheme.colorScheme.error.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline
     ) {
         Row(
             modifier = Modifier
@@ -719,198 +709,260 @@ fun ScreenTimeTrendsView(
         return
     }
 
+    val spacing = LocalSanctuarySpacing.current
+    val radii = LocalSanctuaryRadii.current
+    val resolvedEffects = LocalResolvedEffects.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val skyText = adaptiveAccentTextColor(Sky500, isDark)
+    val emeraldText = adaptiveAccentTextColor(Emerald500, isDark)
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = spacing.screenPaddingHorizontal, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing.cardGap)
     ) {
-        // 1. Glassmorphic Emerald Screen Time Hero Card
+        // 1. Adaptive Glassmorphic Screen Time Hero Card
         item {
             val today = overview.todaySummary
-            androidx.compose.material3.Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.2.dp, Emerald500.copy(alpha = 0.45f)),
-                shadowElevation = 6.dp
+            ForgeCard(
+                level = GlassLevel.HERO,
+                accentColor = Sky500,
+                cornerRadius = radii.hero
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(0xFF0A241C),
-                                    Color(0xFF0F382B),
-                                    Color(0xFF081D16)
-                                )
-                            )
-                        )
-                        .padding(20.dp)
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                Column(modifier = Modifier.padding(spacing.cardPadding + 4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Sky500.copy(alpha = if (isDark) 0.18f else 0.12f),
+                            border = BorderStroke(1.dp, Sky500.copy(alpha = 0.40f))
                         ) {
-                            androidx.compose.material3.Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Emerald500.copy(alpha = 0.18f),
-                                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = if (selectedDayIndex == days.lastIndex || activeDayEntry == null) {
-                                        "TODAY'S SCREEN TIME"
-                                    } else {
-                                        "${activeDayEntry.dayLabel.uppercase()} • ${activeDayEntry.dateLabel.uppercase()}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF6EE7B7),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = onRefresh,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.08f))
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh Screen Time",
-                                    tint = Color(0xFFA7F3D0),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
+                            Text(
+                                text = if (selectedDayIndex == days.lastIndex || activeDayEntry == null) {
+                                    "TODAY'S SCREEN TIME"
+                                } else {
+                                    "${activeDayEntry.dayLabel.uppercase()} • ${activeDayEntry.dateLabel.uppercase()}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = skyText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
+                        IconButton(
+                            onClick = onRefresh,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh Screen Time",
+                                tint = skyText,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
 
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = TimeUtils.formatMinutesToDuration(summary.totalScreenTimeMinutes),
-                            style = MaterialTheme.typography.displaySmall.copy(
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = Color.White
-                        )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = TimeUtils.formatMinutesToDuration(summary.totalScreenTimeMinutes),
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (summary.topApp != null) {
+                            "Most used: ${summary.topApp.appName} (${TimeUtils.formatMinutesToDuration(summary.topApp.totalMinutes)})"
+                        } else {
+                            "Total active time on this device"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (selectedDayIndex != days.lastIndex && today.totalScreenTimeMinutes > 0) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (summary.topApp != null) {
-                                "Most used: ${summary.topApp.appName} (${TimeUtils.formatMinutesToDuration(summary.topApp.totalMinutes)})"
-                            } else {
-                                "Total active time on this device"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFA7F3D0)
+                            text = "Today so far: ${TimeUtils.formatMinutesToDuration(today.totalScreenTimeMinutes)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = emeraldText
                         )
-
-                        if (selectedDayIndex != days.lastIndex && today.totalScreenTimeMinutes > 0) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Today so far: ${TimeUtils.formatMinutesToDuration(today.totalScreenTimeMinutes)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF6EE7B7).copy(alpha = 0.85f)
-                            )
-                        }
                     }
                 }
             }
         }
 
-        // 2. Interactive 5-Day Trend Chart
+        // 2. Interactive 5-Day Screen Time Trend Chart (matches 7-Day Deep Focus Bar)
         if (days.isNotEmpty()) {
             item {
-                val maxFiveDayMin = days.maxOfOrNull { it.summary.totalScreenTimeMinutes }?.coerceAtLeast(1) ?: 1
+                val maxFiveDayMin = (days.maxOfOrNull { it.summary.totalScreenTimeMinutes } ?: 0).coerceAtLeast(30)
                 val avgFiveDayMin = (days.sumOf { it.summary.totalScreenTimeMinutes } / days.size)
+                val selectedDay = days.getOrElse(selectedDayIndex) { days.last() }
+
                 ForgeCard(
-                    cornerRadius = 20.dp,
-                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                    borderColor = Sky500.copy(alpha = 0.28f),
+                    cornerRadius = radii.standard
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(spacing.cardPadding + 4.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "5-DAY TREND (TAP A DAY)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Emerald500
-                            )
-                            androidx.compose.material3.Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Emerald500.copy(alpha = 0.12f)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
                             ) {
                                 Text(
-                                    text = "Avg ${TimeUtils.formatMinutesToDuration(avgFiveDayMin)}/day",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "5-DAY SCREEN TIME",
+                                    style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = Emerald500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    color = skyText
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Device usage hours • tap a bar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Surface(
+                                shape = RoundedCornerShape(radii.subtle),
+                                color = Sky500.copy(alpha = if (isDark) 0.16f else 0.12f),
+                                border = BorderStroke(1.dp, Sky500.copy(alpha = 0.35f))
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = TimeUtils.formatMinutesToDuration(avgFiveDayMin),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = skyText
+                                    )
+                                    Text(
+                                        text = "daily avg",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(132.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .height(124.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Bottom
                         ) {
                             days.forEachIndexed { index, entry ->
                                 val mins = entry.summary.totalScreenTimeMinutes
-                                val fraction = (mins.toFloat() / maxFiveDayMin.toFloat()).coerceIn(0.08f, 1f)
+                                val ratio = mins.toFloat() / maxFiveDayMin.toFloat()
                                 val isSelected = index == selectedDayIndex
+                                val animatedHeight by animateDpAsState(
+                                    targetValue = if (mins > 0) (76f * ratio).dp.coerceAtLeast(6.dp) else 0.dp,
+                                    animationSpec = if (resolvedEffects == ResolvedEffects.OFF) {
+                                        snap()
+                                    } else {
+                                        spring(stiffness = Spring.StiffnessMediumLow)
+                                    },
+                                    label = "screenTimeBar_$index"
+                                )
+                                val highlightBg by animateColorAsState(
+                                    targetValue = if (isSelected) Sky500.copy(alpha = if (isDark) 0.18f else 0.14f) else Color.Transparent,
+                                    label = "screenTimeHighlight_$index"
+                                )
+
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            if (isSelected) Emerald500.copy(alpha = 0.10f)
-                                            else Color.Transparent
-                                        )
+                                        .background(highlightBg)
                                         .clickable { selectedDayIndex = index }
-                                        .padding(vertical = 6.dp, horizontal = 2.dp),
+                                        .padding(vertical = 6.dp, horizontal = 4.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Bottom
                                 ) {
-                                    Text(
-                                        text = TimeUtils.formatMinutesToDuration(mins),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                    Spacer(modifier = Modifier.height(6.dp))
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(0.58f)
-                                            .height((74.dp * fraction).coerceAtLeast(8.dp))
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(
-                                                if (isSelected) {
-                                                    Brush.verticalGradient(listOf(Color(0xFF34D399), Emerald500))
-                                                } else {
-                                                    Brush.verticalGradient(
-                                                        listOf(
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                                        )
-                                                    )
-                                                }
+                                            .width(22.dp)
+                                            .height(78.dp)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        if (mins > 0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(animatedHeight)
+                                                    .background(if (isSelected) Sky500 else Sky500.copy(alpha = 0.65f))
                                             )
-                                    )
+                                        }
+                                    }
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = entry.dayLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelected) skyText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        ForgeCard(level = GlassLevel.SUBTLE) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "${selectedDay.dayLabel} • ${selectedDay.dateLabel}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = selectedDay.summary.topApp?.let { "Top app: ${it.appName}" } ?: "Screen time recorded",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Sky500.copy(alpha = if (isDark) 0.16f else 0.12f),
+                                    border = BorderStroke(1.dp, Sky500.copy(alpha = 0.35f))
+                                ) {
+                                    Text(
+                                        text = TimeUtils.formatMinutesToDuration(selectedDay.summary.totalScreenTimeMinutes),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = skyText,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
@@ -1054,7 +1106,10 @@ fun ScreenTimeTrendsView(
         }
 
         val totalMinutesForScale = summary.totalScreenTimeMinutes.coerceAtLeast(1)
-        items(summary.appUsageList.take(15)) { appStat ->
+        items(
+            items = summary.appUsageList.take(15),
+            key = { it.packageName }
+        ) { appStat ->
             val share = (appStat.totalMinutes.toFloat() / totalMinutesForScale.toFloat()).coerceIn(0.02f, 1f)
             val catColor = when (appStat.categoryMedium) {
                 AppCategoryMedium.SOCIAL, AppCategoryMedium.GAMING -> MaterialTheme.colorScheme.error
@@ -1292,7 +1347,10 @@ fun AttemptsLogView(
                 }
             }
 
-            items(groupedAttempts) { group ->
+            items(
+                items = groupedAttempts,
+                key = { it.packageName }
+            ) { group ->
                 val sharePct = ((group.count.toFloat() / totalAttempts.toFloat()) * 100).toInt()
                 ForgeCard(cornerRadius = 16.dp) {
                     Column(modifier = Modifier.padding(14.dp)) {
@@ -1395,19 +1453,11 @@ fun BypassLogsList(logs: List<EmergencyBypassLogEntity>) {
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(logs) { log ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-                ) {
+            items(
+                items = logs,
+                key = { it.id }
+            ) { log ->
+                ForgeCard(level = GlassLevel.SUBTLE) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -4,7 +4,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 private val DarkColorScheme = darkColorScheme(
     primary = Emerald400,
@@ -57,11 +69,56 @@ fun FocusForgeTheme(
     @Suppress("UNUSED_PARAMETER") dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        AppearancePreferences.ensureLoaded(context)
+    }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    val effectsMode by AppearancePreferences.effectsMode.collectAsState()
+    val uiDensity by AppearancePreferences.uiDensity.collectAsState()
+    val themePref by AppearancePreferences.themePreference.collectAsState()
+    val hapticsPref by AppearancePreferences.hapticsEnabled.collectAsState()
+    val quietMode by AppearancePreferences.quietMode.collectAsState()
+
+    val isDark = when (themePref) {
+        ThemePreference.SYSTEM -> darkTheme
+        ThemePreference.LIGHT -> false
+        ThemePreference.DARK -> true
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resolvedEffects by remember(context, effectsMode) {
+        mutableStateOf(AppearancePreferences.resolveEffects(context, effectsMode))
+    }
+    DisposableEffect(lifecycleOwner, context, effectsMode) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resolvedEffects = AppearancePreferences.resolveEffects(context, effectsMode)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val spacing = remember(uiDensity) {
+        if (uiDensity == UiDensity.COMPACT) SanctuarySpacing.Compact else SanctuarySpacing.Comfortable
+    }
+    val radii = remember { SanctuaryRadii() }
+    val effectiveHaptics = hapticsPref && !quietMode
+
+    val colorScheme = if (isDark) DarkColorScheme else LightColorScheme
+
+    CompositionLocalProvider(
+        LocalEffectsMode provides effectsMode,
+        LocalResolvedEffects provides resolvedEffects,
+        LocalUiDensity provides uiDensity,
+        LocalHapticsEnabled provides effectiveHaptics,
+        LocalQuietMode provides quietMode,
+        LocalSanctuarySpacing provides spacing,
+        LocalSanctuaryRadii provides radii
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

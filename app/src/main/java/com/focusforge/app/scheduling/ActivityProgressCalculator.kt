@@ -4,6 +4,7 @@ import com.focusforge.app.data.local.entity.ActivityEntity
 import com.focusforge.app.data.local.entity.ActivityGoalHistoryEntity
 import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.ActivityLogEntity
+import com.focusforge.app.data.local.entity.ActivityLogSource
 import com.focusforge.app.data.local.entity.BlockAttendance
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -101,7 +102,39 @@ object ActivityProgressCalculator {
             ActivityGoalType.MINUTES_PER_DAY,
             ActivityGoalType.MINUTES_PER_WEEK,
             ActivityGoalType.MINUTES_PER_MONTH -> matching.sumOf { it.minutes ?: 0 }
+            ActivityGoalType.AVOID_ZERO -> matching.count { it.source != ActivityLogSource.RESISTED.name }
             else -> matching.size
+        }
+    }
+
+    fun computeResistedCount(
+        activity: ActivityEntity,
+        logs: List<ActivityLogEntity>,
+        weekStart: String,
+        weekEnd: String
+    ): Int {
+        return logs.count {
+            !it.deleted &&
+                it.activityId == activity.id &&
+                it.date >= weekStart &&
+                it.date <= weekEnd &&
+                it.source == ActivityLogSource.RESISTED.name
+        }
+    }
+
+    fun computeTotalSlips(activity: ActivityEntity, logs: List<ActivityLogEntity>): Int {
+        return logs.count {
+            !it.deleted &&
+                it.activityId == activity.id &&
+                it.source != ActivityLogSource.RESISTED.name
+        }
+    }
+
+    fun computeTotalResisted(activity: ActivityEntity, logs: List<ActivityLogEntity>): Int {
+        return logs.count {
+            !it.deleted &&
+                it.activityId == activity.id &&
+                it.source == ActivityLogSource.RESISTED.name
         }
     }
 

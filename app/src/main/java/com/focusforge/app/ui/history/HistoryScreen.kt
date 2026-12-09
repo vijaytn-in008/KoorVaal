@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -59,36 +60,22 @@ fun HistoryScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var sessionToDelete by remember { mutableStateOf<Session?>(null) }
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    val listState = rememberLazyListState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp)
-    ) {
-        Spacer(modifier = Modifier.height(28.dp))
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = "Session History",
+                subtitle = "Record of deliberate practice & study blocks"
+            )
 
-        // Screen header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "Session History",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Record of deliberate practice & study blocks",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+            ) {
+                Spacer(modifier = Modifier.height(4.dp))
 
         // Daily | Weekly | Monthly Review Tabs
         Row(
@@ -96,10 +83,10 @@ fun HistoryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ReviewPeriod.entries.forEach { period ->
-                FilterChip(
+                com.focusforge.app.ui.components.ForgeChip(
+                    label = period.label,
                     selected = uiState.selectedPeriod == period,
                     onClick = { viewModel.selectPeriod(period) },
-                    label = { Text(period.label, fontWeight = FontWeight.SemiBold) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -311,9 +298,10 @@ fun HistoryScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(spacing.cardGap)
             ) {
                 items(uiState.filteredSessions, key = { it.id }) { session ->
                     HistorySessionCard(
@@ -321,6 +309,8 @@ fun HistoryScreen(
                         onDeleteClick = { sessionToDelete = session }
                     )
                 }
+            }
+        }
             }
         }
     }
@@ -361,11 +351,8 @@ private fun HistorySessionCard(
     session: Session,
     onDeleteClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    com.focusforge.app.ui.components.ForgeCard(
+        level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE
     ) {
         Row(
             modifier = Modifier
@@ -429,7 +416,7 @@ private fun HistorySessionCard(
 
                 if (session.topic.isNotBlank()) {
                     Text(
-                        text = session.topic,
+                        text = com.focusforge.app.util.ReminderMessageFormatter.cleanDisplayTopic(session.topic),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -462,14 +449,13 @@ private fun HistorySessionCard(
             ) {
                 Text(
                     text = "${session.durationMin}m",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier.size(32.dp)
+                    onClick = onDeleteClick
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,

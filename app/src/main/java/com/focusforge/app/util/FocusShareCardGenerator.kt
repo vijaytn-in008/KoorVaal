@@ -40,7 +40,9 @@ data class ShareCardOptions(
     val showTasks: Boolean = true,
     val showActivities: Boolean = true,
     val showWeeklyTotal: Boolean = true,
-    val showRating: Boolean = true
+    val showRating: Boolean = true,
+    val includeNotDone: Boolean = false,
+    val showBadActivities: Boolean = false
 )
 
 /**
@@ -89,6 +91,10 @@ object FocusShareCardGenerator {
         completedBlocksCount: Int = 0,
         completedTaskTitles: List<String> = emptyList(),
         activeActivityNames: List<String> = emptyList(),
+        notDoneBlockLabels: List<String> = emptyList(),
+        notDoneTaskTitles: List<String> = emptyList(),
+        notDoneActivityLabels: List<String> = emptyList(),
+        badActivitySummaries: List<Pair<String, Boolean>> = emptyList(),
         transparentBackground: Boolean = false
     ): Bitmap {
         val width = 1080
@@ -385,10 +391,15 @@ object FocusShareCardGenerator {
             canvas.drawText("in ${options.timeframe.label.lowercase()}", rightStatRect.left + 36f, rightStatRect.top + 168f, statSubPaint)
         }
 
-        // 6. Session / Tasks / Activities Highlights Card
+        // 6. Session / Tasks / Activities / Accountability Highlights Card
         val listRect = RectF(pad, 922f, width - pad, 1220f)
         drawGlassCard(canvas, listRect, Color.parseColor("#64748B"))
-        canvas.drawText("HIGHLIGHTS", listRect.left + 36f, listRect.top + 54f, statLabelPaint)
+        canvas.drawText(
+            if (options.includeNotDone) "DAILY ACCOUNTABILITY (DONE & NOT DONE)" else "HIGHLIGHTS",
+            listRect.left + 36f,
+            listRect.top + 50f,
+            statLabelPaint
+        )
 
         val highlightRows = buildList<Triple<String, String, Int>> {
             if (options.showSections || options.showTimeBlocks) {
@@ -402,12 +413,34 @@ object FocusShareCardGenerator {
             }
             if (options.showTasks && completedTaskTitles.isNotEmpty()) {
                 completedTaskTitles.forEach { taskTitle ->
-                    add(Triple("✓ $taskTitle", "Task", Color.parseColor("#60A5FA")))
+                    add(Triple("✓ $taskTitle", "Done", Color.parseColor("#34D399")))
                 }
             }
             if (options.showActivities && activeActivityNames.isNotEmpty()) {
                 activeActivityNames.forEach { actName ->
                     add(Triple("★ $actName", "Activity", Color.parseColor("#A78BFA")))
+                }
+            }
+            if (options.includeNotDone) {
+                notDoneBlockLabels.forEach { blkLabel ->
+                    add(Triple("○ $blkLabel", "Block", Color.parseColor("#F59E0B")))
+                }
+                notDoneTaskTitles.forEach { taskTitle ->
+                    add(Triple("○ $taskTitle", "Not Done", Color.parseColor("#FB923C")))
+                }
+                notDoneActivityLabels.forEach { actLabel ->
+                    add(Triple("○ $actLabel", "Pending", Color.parseColor("#94A3B8")))
+                }
+            }
+            if (options.showBadActivities && badActivitySummaries.isNotEmpty()) {
+                badActivitySummaries.forEach { (label, isClean) ->
+                    add(
+                        Triple(
+                            if (isClean) "🛡 $label" else "⚠ $label",
+                            if (isClean) "Clean" else "Slip",
+                            if (isClean) Color.parseColor("#34D399") else Color.parseColor("#F87171")
+                        )
+                    )
                 }
             }
         }
@@ -417,17 +450,17 @@ object FocusShareCardGenerator {
                 color = Color.parseColor("#CBD5E1")
                 textSize = 30f
             }
-            val msg = if (!options.showSections && !options.showTasks && !options.showActivities) {
+            val msg = if (!options.showSections && !options.showTasks && !options.showActivities && !options.includeNotDone) {
                 "${selectedSessions.size} session(s) • $completedBlocksCount block(s) completed"
             } else {
-                "Select sessions, tasks or activities to highlight."
+                "Select done or not-done items below to share."
             }
             canvas.drawText(msg, listRect.left + 36f, listRect.top + 140f, emptyPaint)
         } else {
-            val maxVisibleRows = 7
+            val maxVisibleRows = 8
             val visibleRows = if (highlightRows.size > maxVisibleRows) {
                 highlightRows.take(maxVisibleRows - 1) + Triple(
-                    "+${highlightRows.size - (maxVisibleRows - 1)} more item(s) completed",
+                    "+${highlightRows.size - (maxVisibleRows - 1)} more item(s)",
                     "${highlightRows.size} total",
                     Color.parseColor("#34D399")
                 )
@@ -436,23 +469,36 @@ object FocusShareCardGenerator {
             }
             val rowNamePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = if (visibleRows.size > 4) 22f else 26f
+                textSize = when {
+                    visibleRows.size > 6 -> 20f
+                    visibleRows.size > 4 -> 22f
+                    else -> 25f
+                }
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val rowDurPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.parseColor("#34D399")
-                textSize = if (visibleRows.size > 4) 21f else 25f
+                textSize = when {
+                    visibleRows.size > 6 -> 19f
+                    visibleRows.size > 4 -> 21f
+                    else -> 24f
+                }
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.RIGHT
             }
-            val rowStep = if (visibleRows.size > 4) 32f else 48f
+            val rowStep = when {
+                visibleRows.size > 6 -> 25f
+                visibleRows.size > 4 -> 32f
+                else -> 46f
+            }
             visibleRows.forEachIndexed { idx, (label, rightVal, dotColor) ->
-                val y = listRect.top + 88f + idx * rowStep
+                val y = listRect.top + 82f + idx * rowStep
                 val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dotColor }
-                canvas.drawCircle(listRect.left + 44f, y - 8f, 6f, dotPaint)
+                canvas.drawCircle(listRect.left + 44f, y - 7f, 6f, dotPaint)
 
-                val trimmed = if (label.length > 36) label.take(35) + "…" else label
+                val trimmed = if (label.length > 42) label.take(41) + "…" else label
                 canvas.drawText(trimmed, listRect.left + 66f, y, rowNamePaint)
+                rowDurPaint.color = dotColor
                 canvas.drawText(rightVal, listRect.right - 36f, y, rowDurPaint)
             }
         }

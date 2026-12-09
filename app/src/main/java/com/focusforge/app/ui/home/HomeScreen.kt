@@ -9,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -89,9 +93,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -102,6 +109,7 @@ import com.focusforge.app.data.model.Session
 import com.focusforge.app.data.model.SessionType
 import com.focusforge.app.scheduling.ResolvedBlock
 import com.focusforge.app.ui.calendar.CalendarViewModel
+import com.focusforge.app.ui.bot.FeatureGuideTourDialog
 import com.focusforge.app.ui.bot.ForgeBotGuideDialog
 import com.focusforge.app.ui.components.ForgeCard
 import com.focusforge.app.ui.components.ForgeGradientCard
@@ -117,6 +125,7 @@ import com.focusforge.app.util.ShareCardOptions
 import com.focusforge.app.util.ShareTimeframe
 import com.focusforge.app.util.TimeUtils
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     onNavigateToTimer: () -> Unit,
@@ -132,6 +141,7 @@ fun HomeScreen(
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showStreakVault by remember { mutableStateOf(false) }
     var showWidgetsStudio by remember { mutableStateOf(false) }
+    var showFeatureTour by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -143,15 +153,23 @@ fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    val radii = com.focusforge.app.ui.theme.LocalSanctuaryRadii.current
+    val resolvedEffects = com.focusforge.app.ui.theme.LocalResolvedEffects.current
+    val quietMode = com.focusforge.app.ui.theme.LocalQuietMode.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val listState = rememberLazyListState()
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = spacing.screenPaddingHorizontal),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing.sectionGap)
     ) {
         // Header
-        item {
+        item(key = "home_header") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -160,40 +178,48 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(radii.subtle))
                         .clickable { showEditNameDialog = true }
-                        .padding(end = 12.dp, top = 2.dp, bottom = 2.dp)
+                        .padding(end = 12.dp, top = 4.dp, bottom = 4.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = if (uiState.userName.isNotBlank()) "Welcome, ${uiState.userName}" else "KoorVaal",
                             style = MaterialTheme.typography.headlineMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.Default.Edit,
-                            contentDescription = "Edit Name",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            contentDescription = "Edit Name & Appearance",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                             modifier = Modifier.size(16.dp)
                         )
                     }
                     Text(
                         text = "Local-First Digital Sanctuary",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val streakPillColor = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Emerald500.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.38f)),
-                        modifier = Modifier.clickable { showStreakVault = true }
+                        shape = RoundedCornerShape(radii.pill),
+                        color = Emerald500.copy(alpha = if (isDark) 0.14f else 0.11f),
+                        border = BorderStroke(1.dp, Emerald500.copy(alpha = if (isDark) 0.38f else 0.30f)),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clickable { showStreakVault = true }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
                             com.focusforge.app.ui.components.GlowingGreenFlameBadge(
                                 days = uiState.streakSummary.currentStreakDays,
@@ -204,24 +230,26 @@ fun HomeScreen(
                                 text = if (uiState.streakSummary.currentStreakDays > 0) {
                                     "${uiState.streakSummary.currentStreakDays}d Streak • Best ${uiState.streakSummary.longestStreakDays}d"
                                 } else {
-                                    "0d Streak • Complete Deep Focus or Activity"
+                                    "0d Streak • Ignite Day 1"
                                 },
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
-                                color = Emerald500
+                                color = streakPillColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Surface(
                         onClick = { showSharePreview = true },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
                         Box(
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(spacing.minTapTarget),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -233,13 +261,19 @@ fun HomeScreen(
                         }
                     }
                     Surface(
-                        onClick = { viewModel.openBotGuide() },
+                        onClick = {
+                            if (uiState.isOnboardingCompleted) {
+                                showFeatureTour = true
+                            } else {
+                                viewModel.openBotGuide()
+                            }
+                        },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                     ) {
                         Box(
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(spacing.minTapTarget),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -255,7 +289,7 @@ fun HomeScreen(
         }
 
         // Emotional Streak & Accountability Card
-        item {
+        item(key = "home_streak_card") {
             val streakDays = uiState.streakSummary.currentStreakDays
             val bestStreak = uiState.streakSummary.longestStreakDays
             var animateTarget by remember { mutableIntStateOf(0) }
@@ -264,16 +298,15 @@ fun HomeScreen(
             }
             val animatedStreak by androidx.compose.animation.core.animateIntAsState(
                 targetValue = animateTarget,
-                animationSpec = androidx.compose.animation.core.tween(
-                    durationMillis = 850,
-                    easing = androidx.compose.animation.core.FastOutSlowInEasing
-                ),
+                animationSpec = if (resolvedEffects == com.focusforge.app.ui.theme.ResolvedEffects.OFF || quietMode) {
+                    snap()
+                } else {
+                    androidx.compose.animation.core.tween(
+                        durationMillis = 850,
+                        easing = androidx.compose.animation.core.FastOutSlowInEasing
+                    )
+                },
                 label = "streakCounterAnim"
-            )
-            val badgeScale by animateFloatAsState(
-                targetValue = if (animatedStreak > 0 && animatedStreak == streakDays) 1.04f else 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessLow),
-                label = "streakBadgePulse"
             )
             val recentSkips = remember(uiState.completedBlocksToday) {
                 com.focusforge.app.scheduling.SkippedBlockStorage.getRecentSkipRecords(context, 7)
@@ -281,12 +314,13 @@ fun HomeScreen(
             val milestone = remember(streakDays) {
                 com.focusforge.app.util.StreakMilestoneHelper.resolve(streakDays)
             }
+            val streakAccentText = com.focusforge.app.ui.components.adaptiveAccentTextColor(milestone.accentColor, isDark)
             val streakTitle = when {
                 streakDays >= 100 -> "$animatedStreak-Day Century Crown"
                 streakDays >= 30 -> "$animatedStreak-Day Verdant Mastery"
                 streakDays >= 7 -> "$animatedStreak-Day Twin Blaze"
                 streakDays > 0 -> "$animatedStreak-Day Emerald Streak"
-                else -> "Streak at 0 Days"
+                else -> "Ready for Day 1"
             }
             val streakSubtitle = when {
                 streakDays >= 100 -> "Elite discipline ($streakDays days)! 100+ day Deep Focus & Activity chain."
@@ -297,11 +331,12 @@ fun HomeScreen(
             }
             ForgeCard(
                 onClick = { showStreakVault = true },
-                borderColor = if (streakDays > 0) milestone.accentColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                accentColor = if (streakDays > 0) milestone.accentColor else Emerald500,
+                borderColor = if (streakDays > 0) milestone.accentColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -315,26 +350,31 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = streakTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = milestone.tierTitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = milestone.accentColor
+                                color = streakAccentText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (streakDays > 0) milestone.accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(radii.pill),
+                            color = if (streakDays > 0) milestone.accentColor.copy(alpha = if (isDark) 0.16f else 0.12f) else MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, milestone.accentColor.copy(alpha = 0.35f))
                         ) {
                             Text(
                                 text = "${animatedStreak}d • Best ${bestStreak}d",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
-                                color = if (streakDays > 0) milestone.accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (streakDays > 0) streakAccentText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -345,28 +385,14 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (streakDays > 0) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(milestone.progressToNext)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                            listOf(milestone.accentColor, milestone.secondaryColor)
-                                        )
-                                    )
-                            )
-                        }
+                        com.focusforge.app.ui.components.ForgeProgress(
+                            progress = milestone.progressToNext,
+                            accentColor = milestone.accentColor,
+                            height = 6.dp
+                        )
                     }
                     Text(
-                        text = "How streaks work: Complete at least 1 Deep Focus Time Block (start to end) or logged Activity each day.",
+                        text = "Complete 15m+ Deep Focus or logged Activity daily.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -395,23 +421,26 @@ fun HomeScreen(
                                         .clip(CircleShape)
                                         .background(
                                             when {
-                                                isDone -> Amber500
+                                                isDone -> Emerald500.copy(alpha = 0.16f)
                                                 isToday -> MaterialTheme.colorScheme.primaryContainer
                                                 else -> MaterialTheme.colorScheme.surfaceVariant
                                             }
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = if (isDone) "🔥" else letter,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = when {
-                                            isDone -> Color.White
-                                            isToday -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
+                                    if (isDone) {
+                                        com.focusforge.app.ui.components.GlowingGreenFlameBadge(
+                                            days = streakDays.coerceAtLeast(1),
+                                            size = 18.dp
+                                        )
+                                    } else {
+                                        Text(
+                                            text = letter,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = if (isToday) "Today" else letter,
@@ -423,57 +452,69 @@ fun HomeScreen(
                         }
                     }
                     if (recentSkips.isNotEmpty()) {
+                        val skipAccent = com.focusforge.app.ui.components.adaptiveAccentTextColor(Amber500, isDark)
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                            shape = RoundedCornerShape(radii.subtle),
+                            color = Amber500.copy(alpha = if (isDark) 0.14f else 0.10f),
+                            border = BorderStroke(1.dp, Amber500.copy(alpha = 0.35f)),
+                            onClick = onNavigateToTimer
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = spacing.minTapTarget)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "⚠️ ${recentSkips.size} skipped block(s) this week",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.weight(1f)
-                                )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = skipAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "${recentSkips.size} skipped block(s) this week",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Recover Now →",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.clickable { onNavigateToTimer() }
+                                    color = skipAccent
                                 )
                             }
                         }
                     } else if (streakDays == 0) {
-                        OutlinedButton(
+                        com.focusforge.app.ui.components.ForgeButton(
+                            text = "Start a Recovery Block Now",
+                            style = com.focusforge.app.ui.components.ForgeButtonStyle.SECONDARY,
                             onClick = onNavigateToTimer,
                             modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Start a Recovery Block Now")
-                        }
+                        )
                     }
                 }
             }
         }
 
         // Hero Focus Card with gradient & direct Start CTA
-        item {
-            val animatedRatio by animateFloatAsState(
-                targetValue = uiState.deepWorkRatio,
-                animationSpec = spring(stiffness = Spring.StiffnessLow),
-                label = "heroRatio"
-            )
-
+        item(key = "home_hero_focus") {
             ForgeGradientCard(
                 brush = Brush.linearGradient(
                     colors = listOf(Emerald700, Emerald600, Slate850)
-                )
+                ),
+                cornerRadius = radii.hero
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
+                Column(modifier = Modifier.padding(spacing.cardPadding + 4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -487,12 +528,13 @@ fun HomeScreen(
                             letterSpacing = 1.sp
                         )
                         Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.14f)
+                            shape = RoundedCornerShape(radii.pill),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
                         ) {
                             Text(
                                 text = "${uiState.todaySessions.size} session(s)",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -507,30 +549,36 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(
                                 text = TimeUtils.formatMinutesToDuration(uiState.todayDeepMinutes),
                                 fontSize = 38.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum")
                             )
                             Text(
                                 text = "Deep work logged today",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.8f)
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 2
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             Text(
                                 text = TimeUtils.formatMinutesToDuration(uiState.todayTotalMinutes),
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1
                             )
                             Text(
                                 text = "Total focus",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.72f)
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1
                             )
                         }
                     }
@@ -538,14 +586,19 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     val totalFocusMin = uiState.todayDeepMinutes + uiState.shallowMinutes
+                    val progressAnimSpec = if (resolvedEffects == com.focusforge.app.ui.theme.ResolvedEffects.OFF) {
+                        snap<Float>()
+                    } else {
+                        spring(dampingRatio = 0.76f, stiffness = Spring.StiffnessLow)
+                    }
                     val deepSegmentRatio by animateFloatAsState(
                         targetValue = if (totalFocusMin > 0) uiState.todayDeepMinutes.toFloat() / totalFocusMin else 0f,
-                        animationSpec = spring(stiffness = Spring.StiffnessLow),
+                        animationSpec = progressAnimSpec,
                         label = "deepSegmentRatio"
                     )
                     val shallowSegmentRatio by animateFloatAsState(
                         targetValue = if (totalFocusMin > 0) uiState.shallowMinutes.toFloat() / totalFocusMin else 0f,
-                        animationSpec = spring(stiffness = Spring.StiffnessLow),
+                        animationSpec = progressAnimSpec,
                         label = "shallowSegmentRatio"
                     )
 
@@ -553,7 +606,7 @@ fun HomeScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(10.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(radii.pill))
                             .background(Color.White.copy(alpha = 0.18f))
                     ) {
                         if (deepSegmentRatio > 0f) {
@@ -588,52 +641,47 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        LegendDotText("Deep: ${TimeUtils.formatMinutesToDuration(uiState.todayDeepMinutes)}", Emerald100, Color.White.copy(alpha = 0.9f))
-                        LegendDotText("Shallow: ${TimeUtils.formatMinutesToDuration(uiState.shallowMinutes)}", Amber500, Color.White.copy(alpha = 0.9f))
+                        LegendDotText("Deep: ${TimeUtils.formatMinutesToDuration(uiState.todayDeepMinutes)}", Emerald100, Color.White.copy(alpha = 0.92f))
+                        LegendDotText("Shallow: ${TimeUtils.formatMinutesToDuration(uiState.shallowMinutes)}", Amber500, Color.White.copy(alpha = 0.92f))
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    Button(
+                    com.focusforge.app.ui.components.ForgeButton(
+                        text = "Start Focus Session",
+                        leadingIcon = Icons.Default.PlayArrow,
+                        trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
+                        glow = true,
+                        containerColorOverride = Color.White,
+                        contentColorOverride = Emerald700,
                         onClick = onNavigateToTimer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Emerald700
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Start Focus Session",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
-        // Active / Next Calendar Block Card (Phase 4 PolicyBridge)
+        // Active / Next Calendar Block Card or 1-Tap Day Timeline entry
         if (uiState.activeBlock != null || uiState.nextBlock != null) {
-            item {
+            item(key = "home_active_block") {
                 ActiveScheduleBlockCard(
                     activeBlock = uiState.activeBlock,
                     nextBlock = uiState.nextBlock,
                     onClick = onNavigateToSchedule
+                )
+            }
+        } else {
+            item(key = "home_day_timeline_link") {
+                com.focusforge.app.ui.components.ForgeListRow(
+                    title = "Today's Day Timeline",
+                    subtitle = "Blocks, anytime tasks, habits & notes in one view",
+                    onClick = onNavigateToSchedule,
+                    trailing = {
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "Open →",
+                            onClick = onNavigateToSchedule
+                        )
+                    }
                 )
             }
         }
@@ -649,17 +697,18 @@ fun HomeScreen(
         }
 
         // Quick Protection Cards: App Shield & Web & DNS (pure Emerald + Slate theme)
-        item {
+        item(key = "home_protection_cards") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(spacing.cardGap)
             ) {
                 ForgeCard(
                     modifier = Modifier.weight(1f),
                     onClick = onNavigateToShield,
+                    accentColor = Emerald500,
                     borderColor = if (uiState.isBlockerActive) Emerald500.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(spacing.cardPadding)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -668,7 +717,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = if (uiState.isBlockerActive) Icons.Default.Shield else Icons.Default.Block,
                                 contentDescription = null,
-                                tint = if (uiState.isBlockerActive) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (uiState.isBlockerActive) com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                             ForgeStatusPill(
@@ -680,12 +729,16 @@ fun HomeScreen(
                         Text(
                             text = "App Shield",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${uiState.blockedAppCount} guarded apps",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -693,9 +746,10 @@ fun HomeScreen(
                 ForgeCard(
                     modifier = Modifier.weight(1f),
                     onClick = onNavigateToProtection,
+                    accentColor = com.focusforge.app.ui.theme.Indigo500,
                     borderColor = if (uiState.isDnsRunning) Emerald500.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(spacing.cardPadding)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -704,7 +758,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Public,
                                 contentDescription = null,
-                                tint = if (uiState.isDnsRunning) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (uiState.isDnsRunning) com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                             ForgeStatusPill(
@@ -716,12 +770,16 @@ fun HomeScreen(
                         Text(
                             text = "Web & DNS",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${uiState.todayBlockedSitesCount} blocked today",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -729,7 +787,7 @@ fun HomeScreen(
         }
 
         // Interactive 7-Day Focus Chart
-        item {
+        item(key = "home_7day_chart") {
             SevenDayFocusChartCard(
                 days = uiState.dailyFocusHistory,
                 weekTotalMinutes = uiState.past7DaysTotalMinutes,
@@ -738,16 +796,16 @@ fun HomeScreen(
         }
 
         // Today's Screen Time Card
-        item {
+        item(key = "home_screen_time") {
             ForgeCard(onClick = onNavigateToShield) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(spacing.cardPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
@@ -767,18 +825,22 @@ fun HomeScreen(
                             Text(
                                 text = "Today's Screen Time",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = uiState.topScreenTimeAppName?.let { "Most used: $it" } ?: "Tap to view app breakdown",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                     Text(
                         text = TimeUtils.formatMinutesToDuration(uiState.todayScreenTimeMinutes),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -786,15 +848,22 @@ fun HomeScreen(
             }
         }
 
-        // Daily Notes & Ideas Card (included in .kvbak & .json backups)
-        item {
-            var todayNotes by remember { mutableStateOf(com.focusforge.app.data.repository.DailyNotesStorage.loadForToday(context)) }
-            var showAddNoteDialog by remember { mutableStateOf(false) }
-            var noteDraft by remember { mutableStateOf("") }
+        // Notes & Knowledge Vault (Obsidian-style, any topic, AI & Backup ready)
+        item(key = "home_daily_notes") {
+            val notesRevision by com.focusforge.app.data.repository.DailyNotesStorage.revision.collectAsState()
+            val allNotesCount = remember(notesRevision) {
+                com.focusforge.app.data.repository.DailyNotesStorage.loadAll(context).size
+            }
+            val todayNotes = remember(notesRevision) {
+                com.focusforge.app.data.repository.DailyNotesStorage.loadForToday(context)
+            }
+            var editingNote by remember { mutableStateOf<com.focusforge.app.data.repository.DailyNoteEntry?>(null) }
+            var showNewNoteEditor by remember { mutableStateOf(false) }
+            var showAllNotesVault by remember { mutableStateOf(false) }
 
             ForgeCard(borderColor = Emerald500.copy(alpha = 0.35f)) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -802,108 +871,135 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                text = "Daily Notes & Ideas",
+                                text = "Notes & Knowledge",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Events, thoughts & reflections • Saved in Backup",
+                                text = "Any topic • Obsidian-style & AI-ready • Saved in Backup",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2
                             )
                         }
-                        OutlinedButton(
-                            onClick = { showAddNoteDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("+ Add Note", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "+ New Note",
+                            isPrimary = true,
+                            onClick = { showNewNoteEditor = true }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "All Notes ($allNotesCount)",
+                            onClick = { showAllNotesVault = true }
+                        )
+                        if (todayNotes.isNotEmpty()) {
+                            com.focusforge.app.ui.components.ForgeActionPill(
+                                text = "Copy Today",
+                                onClick = {
+                                    val bundle = com.focusforge.app.data.repository.DailyNotesStorage.formatBundleForCopy(
+                                        todayNotes,
+                                        "Today's Notes"
+                                    )
+                                    com.focusforge.app.ui.components.copyPlainTextToClipboard(
+                                        context,
+                                        bundle,
+                                        "Copied ${todayNotes.size} note${if (todayNotes.size == 1) "" else "s"}"
+                                    )
+                                }
+                            )
                         }
                     }
 
                     if (todayNotes.isEmpty()) {
                         Text(
-                            text = "No notes recorded today. Capture key wins, ideas, or events.",
+                            text = "No notes recorded today. Tap + New Note to write a quick thought or a full study page.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         todayNotes.take(4).forEach { note ->
-                            val timeStr = remember(note.createdAt) {
-                                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
-                                    .format(java.util.Date(note.createdAt))
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier.fillMaxWidth()
+                            com.focusforge.app.ui.components.NotePreviewCard(
+                                note = note,
+                                isDark = isDark,
+                                onOpen = { editingNote = note },
+                                onCopy = { com.focusforge.app.ui.components.copyNoteToClipboard(context, note) },
+                                onTogglePin = { com.focusforge.app.data.repository.DailyNotesStorage.togglePin(context, note.id) },
+                                onDelete = { com.focusforge.app.data.repository.DailyNotesStorage.deleteNote(context, note.id) }
+                            )
+                        }
+                        if (todayNotes.size > 4) {
+                            TextButton(
+                                onClick = { showAllNotesVault = true },
+                                modifier = Modifier.align(Alignment.End)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = note.text,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                        Text(
-                                            text = timeStr,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Emerald500
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            todayNotes = com.focusforge.app.data.repository.DailyNotesStorage.deleteNote(context, note.id)
-                                        }
-                                    ) {
-                                        Text("✕", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                                Text("View all ${todayNotes.size} today →")
                             }
                         }
                     }
                 }
             }
 
-            if (showAddNoteDialog) {
-                AlertDialog(
-                    onDismissRequest = { showAddNoteDialog = false },
-                    title = { Text("Add Daily Note", fontWeight = FontWeight.Bold) },
-                    text = {
-                        OutlinedTextField(
-                            value = noteDraft,
-                            onValueChange = { noteDraft = it },
-                            label = { Text("Event, Idea, or Reflection") },
-                            placeholder = { Text("What happened today?") },
-                            minLines = 3,
-                            maxLines = 6,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+            if (showAllNotesVault) {
+                com.focusforge.app.ui.components.AllNotesVaultDialog(
+                    onOpenNote = { note -> editingNote = note },
+                    onNewNote = { showNewNoteEditor = true },
+                    onDismiss = { showAllNotesVault = false }
+                )
+            }
+
+            if (showNewNoteEditor) {
+                com.focusforge.app.ui.components.NoteReaderEditorDialog(
+                    initialNote = null,
+                    onSave = { title, body, topic, tags, pinned, dateKey ->
+                        com.focusforge.app.data.repository.DailyNotesStorage.addNote(
+                            context = context,
+                            text = body,
+                            dateKey = dateKey,
+                            title = title,
+                            topic = topic,
+                            tags = tags,
+                            isPinned = pinned
                         )
+                        showNewNoteEditor = false
                     },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                todayNotes = com.focusforge.app.data.repository.DailyNotesStorage.addNote(context, noteDraft)
-                                noteDraft = ""
-                                showAddNoteDialog = false
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Emerald600)
-                        ) {
-                            Text("Save Note")
-                        }
+                    onDismiss = { showNewNoteEditor = false }
+                )
+            }
+
+            editingNote?.let { target ->
+                com.focusforge.app.ui.components.NoteReaderEditorDialog(
+                    initialNote = target,
+                    onSave = { title, body, topic, tags, pinned, dateKey ->
+                        com.focusforge.app.data.repository.DailyNotesStorage.updateNote(
+                            context = context,
+                            noteId = target.id,
+                            title = title,
+                            text = body,
+                            topic = topic,
+                            tags = tags,
+                            isPinned = pinned,
+                            dateKey = dateKey
+                        )
+                        editingNote = null
                     },
-                    dismissButton = {
-                        OutlinedButton(onClick = { showAddNoteDialog = false }) {
-                            Text("Cancel")
-                        }
-                    }
+                    onToggleChecklist = { noteId, lineIdx ->
+                        com.focusforge.app.data.repository.DailyNotesStorage.toggleChecklistLine(context, noteId, lineIdx)
+                    },
+                    onDelete = { noteId ->
+                        com.focusforge.app.data.repository.DailyNotesStorage.deleteNote(context, noteId)
+                        editingNote = null
+                    },
+                    onDismiss = { editingNote = null }
                 )
             }
         }
@@ -938,7 +1034,12 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "WIDGETS & QUICK TAP",
                                     style = MaterialTheme.typography.labelSmall,
@@ -948,20 +1049,23 @@ fun HomeScreen(
                                 Text(
                                     text = "Tap to count activities or pin home widgets",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFFA7F3D0)
+                                    color = Color(0xFFA7F3D0),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = Emerald500.copy(alpha = 0.22f),
+                                color = Emerald500.copy(alpha = 0.24f),
                                 border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.55f))
                             ) {
                                 Text(
                                     text = "Open Studio →",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFECFDF5),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
                                 )
                             }
                         }
@@ -1078,17 +1182,37 @@ fun HomeScreen(
             }
         }
     }
+    }
 
     if (uiState.showBotGuide) {
         ForgeBotGuideDialog(
             initialUserName = uiState.userName,
             initialUserRole = uiState.userRole,
+            topFrequentApps = uiState.topFrequentApps,
+            onRefreshScreenTime = viewModel::refreshScreenTime,
             onSaveUserName = viewModel::saveUserName,
             onSaveUserRole = viewModel::saveUserRole,
+            onSaveCurrentWorking = viewModel::saveCurrentWorking,
+            onSaveUserGoal = viewModel::saveUserGoal,
+            onStartTwoMinuteQuest = viewModel::startOnboardingTwoMinuteQuest,
             onCompleteOnboarding = viewModel::completeOnboarding,
             onDismiss = viewModel::dismissBotGuide,
             onNavigateToTimer = onNavigateToTimer,
             onNavigateToSchedule = onNavigateToSchedule
+        )
+    }
+
+    if (showFeatureTour || uiState.showUpdateGuide) {
+        FeatureGuideTourDialog(
+            userName = uiState.greetingName,
+            onNavigateToTimer = onNavigateToTimer,
+            onNavigateToSchedule = onNavigateToSchedule,
+            onNavigateToShield = onNavigateToShield,
+            onNavigateToProtection = onNavigateToProtection,
+            onDismiss = {
+                showFeatureTour = false
+                viewModel.dismissUpdateGuide()
+            }
         )
     }
 
@@ -1161,10 +1285,97 @@ fun HomeScreen(
         var selectedActivityNames by remember(uiState.activeActivityNames) {
             mutableStateOf(uiState.activeActivityNames.toSet())
         }
+        var selectedNotDoneBlocks by remember(uiState.notDoneBlockLabelsToday) {
+            mutableStateOf(uiState.notDoneBlockLabelsToday.toSet())
+        }
+        var selectedNotDoneTasks by remember(uiState.notDoneTaskTitles) {
+            mutableStateOf(uiState.notDoneTaskTitles.toSet())
+        }
+        var selectedNotDoneActivities by remember(uiState.notDoneActivityLabels) {
+            mutableStateOf(uiState.notDoneActivityLabels.toSet())
+        }
+
+        // Private Habits (AVOID_ZERO) share gate: requires 2 taps + Biometric/PIN auth and auto-locks on leave
+        var privateUnlockTapArmed by remember { mutableStateOf(false) }
+        var privateHabitsUnlocked by remember { mutableStateOf(false) }
+        var selectedBadActivityIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+
+        DisposableEffect(lifecycleOwner) {
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+                if (ev == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                    privateUnlockTapArmed = false
+                    privateHabitsUnlocked = false
+                    selectedBadActivityIds = emptySet()
+                    shareOptions = shareOptions.copy(showBadActivities = false)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        }
+
+        val hostActivity = context as? androidx.fragment.app.FragmentActivity
+        val authenticatePrivateShare = remember(hostActivity) {
+            {
+                if (hostActivity != null) {
+                    val bm = androidx.biometric.BiometricManager.from(hostActivity)
+                    val authTypes = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                    if (bm.canAuthenticate(authTypes) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                        val prompt = androidx.biometric.BiometricPrompt(
+                            hostActivity,
+                            androidx.core.content.ContextCompat.getMainExecutor(hostActivity),
+                            object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                                    privateHabitsUnlocked = true
+                                    privateUnlockTapArmed = false
+                                    shareOptions = shareOptions.copy(showBadActivities = true)
+                                }
+                            }
+                        )
+                        val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                            .setTitle("Private Accountability")
+                            .setSubtitle("Verify to select private habits for your accountability partner")
+                            .setAllowedAuthenticators(authTypes)
+                            .build()
+                        prompt.authenticate(info)
+                    } else {
+                        privateHabitsUnlocked = true
+                        privateUnlockTapArmed = false
+                        shareOptions = shareOptions.copy(showBadActivities = true)
+                    }
+                } else {
+                    privateHabitsUnlocked = true
+                    privateUnlockTapArmed = false
+                    shareOptions = shareOptions.copy(showBadActivities = true)
+                }
+            }
+        }
 
         val selectedSessions = timeframeSessions.filter { it.id in selectedSessionIds }
         val filteredTaskTitles = uiState.completedTaskTitles.filter { it in selectedTaskTitles }
         val filteredActivityNames = uiState.activeActivityNames.filter { it in selectedActivityNames }
+        val filteredNotDoneBlocks = if (shareOptions.includeNotDone) {
+            uiState.notDoneBlockLabelsToday.filter { it in selectedNotDoneBlocks }
+        } else emptyList()
+        val filteredNotDoneTasks = if (shareOptions.includeNotDone) {
+            uiState.notDoneTaskTitles.filter { it in selectedNotDoneTasks }
+        } else emptyList()
+        val filteredNotDoneActivities = if (shareOptions.includeNotDone) {
+            uiState.notDoneActivityLabels.filter { it in selectedNotDoneActivities }
+        } else emptyList()
+        val filteredBadSummaries = if (privateHabitsUnlocked && shareOptions.showBadActivities) {
+            uiState.badActivityShareItems
+                .filter { it.id in selectedBadActivityIds }
+                .map { item ->
+                    val isClean = item.slipsToday == 0
+                    val text = if (isClean) {
+                        "${item.name}: Clean (${item.resistedToday} resisted)"
+                    } else {
+                        "${item.name}: ${item.slipsToday} slip(s), ${item.resistedToday} resisted"
+                    }
+                    text to isClean
+                }
+        } else emptyList()
         val heroTotal = when (shareOptions.timeframe) {
             ShareTimeframe.TODAY -> uiState.todayTotalMinutes
             ShareTimeframe.WEEK_7 -> uiState.past7DaysTotalMinutes
@@ -1193,7 +1404,11 @@ fun HomeScreen(
             uiState.streakSummary,
             completedBlocksForTimeframe,
             filteredTaskTitles,
-            filteredActivityNames
+            filteredActivityNames,
+            filteredNotDoneBlocks,
+            filteredNotDoneTasks,
+            filteredNotDoneActivities,
+            filteredBadSummaries
         ) {
             FocusShareCardGenerator.generateBitmap(
                 context = context,
@@ -1210,7 +1425,11 @@ fun HomeScreen(
                 longestStreakDays = uiState.streakSummary.longestStreakDays,
                 completedBlocksCount = completedBlocksForTimeframe,
                 completedTaskTitles = filteredTaskTitles,
-                activeActivityNames = filteredActivityNames
+                activeActivityNames = filteredActivityNames,
+                notDoneBlockLabels = filteredNotDoneBlocks,
+                notDoneTaskTitles = filteredNotDoneTasks,
+                notDoneActivityLabels = filteredNotDoneActivities,
+                badActivitySummaries = filteredBadSummaries
             )
         }
 
@@ -1226,7 +1445,11 @@ fun HomeScreen(
             uiState.streakSummary,
             completedBlocksForTimeframe,
             filteredTaskTitles,
-            filteredActivityNames
+            filteredActivityNames,
+            filteredNotDoneBlocks,
+            filteredNotDoneTasks,
+            filteredNotDoneActivities,
+            filteredBadSummaries
         ) {
             FocusShareCardGenerator.generateBitmap(
                 context = context,
@@ -1244,6 +1467,10 @@ fun HomeScreen(
                 completedBlocksCount = completedBlocksForTimeframe,
                 completedTaskTitles = filteredTaskTitles,
                 activeActivityNames = filteredActivityNames,
+                notDoneBlockLabels = filteredNotDoneBlocks,
+                notDoneTaskTitles = filteredNotDoneTasks,
+                notDoneActivityLabels = filteredNotDoneActivities,
+                badActivitySummaries = filteredBadSummaries,
                 transparentBackground = true
             )
         }
@@ -1293,7 +1520,22 @@ fun HomeScreen(
                                         append(" • ${uiState.streakSummary.currentStreakDays}d streak")
                                     }
                                     if (shareOptions.showTimeBlocks) {
-                                        append(" • $completedBlocksForTimeframe block(s)")
+                                        append(" • $completedBlocksForTimeframe block(s) done")
+                                    }
+                                    if (filteredTaskTitles.isNotEmpty()) {
+                                        appendLine()
+                                        append("Done: ${filteredTaskTitles.joinToString(", ")}")
+                                    }
+                                    if (shareOptions.includeNotDone) {
+                                        val pendingAll = filteredNotDoneBlocks + filteredNotDoneTasks + filteredNotDoneActivities
+                                        if (pendingAll.isNotEmpty()) {
+                                            appendLine()
+                                            append("Not Done: ${pendingAll.joinToString(", ")}")
+                                        }
+                                    }
+                                    if (filteredBadSummaries.isNotEmpty()) {
+                                        appendLine()
+                                        append("Private Check-In: ${filteredBadSummaries.joinToString(", ") { it.first }}")
                                     }
                                 }
                                 val videoUri = selectedVideoUri
@@ -1591,6 +1833,32 @@ fun HomeScreen(
                     }
 
                     Text(
+                        text = "Accountability Share Mode",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = !shareOptions.includeNotDone,
+                            onClick = { shareOptions = shareOptions.copy(includeNotDone = false) },
+                            label = { Text("Done Only") },
+                            colors = chipColors
+                        )
+                        FilterChip(
+                            selected = shareOptions.includeNotDone,
+                            onClick = { shareOptions = shareOptions.copy(includeNotDone = true) },
+                            label = { Text("Done & Not Done (Partner)") },
+                            colors = chipColors
+                        )
+                    }
+
+                    Text(
                         text = "What to share",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
@@ -1743,6 +2011,174 @@ fun HomeScreen(
                         }
                     }
 
+                    if (shareOptions.includeNotDone) {
+                        if (uiState.notDoneBlockLabelsToday.isNotEmpty()) {
+                            Text(
+                                text = "Select not-done / pending time blocks",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Amber500
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                uiState.notDoneBlockLabelsToday.take(10).forEach { blkLabel ->
+                                    val isIncluded = blkLabel in selectedNotDoneBlocks
+                                    FilterChip(
+                                        selected = isIncluded,
+                                        onClick = {
+                                            selectedNotDoneBlocks = if (isIncluded) selectedNotDoneBlocks - blkLabel else selectedNotDoneBlocks + blkLabel
+                                        },
+                                        label = { Text("○ $blkLabel", maxLines = 1) },
+                                        colors = chipColors
+                                    )
+                                }
+                            }
+                        }
+                        if (uiState.notDoneTaskTitles.isNotEmpty()) {
+                            Text(
+                                text = "Select not-done tasks",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Amber500
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                uiState.notDoneTaskTitles.take(10).forEach { taskTitle ->
+                                    val isIncluded = taskTitle in selectedNotDoneTasks
+                                    FilterChip(
+                                        selected = isIncluded,
+                                        onClick = {
+                                            selectedNotDoneTasks = if (isIncluded) selectedNotDoneTasks - taskTitle else selectedNotDoneTasks + taskTitle
+                                        },
+                                        label = { Text("○ $taskTitle", maxLines = 1) },
+                                        colors = chipColors
+                                    )
+                                }
+                            }
+                        }
+                        if (uiState.notDoneActivityLabels.isNotEmpty()) {
+                            Text(
+                                text = "Select unfinished activities",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                uiState.notDoneActivityLabels.take(10).forEach { actLabel ->
+                                    val isIncluded = actLabel in selectedNotDoneActivities
+                                    FilterChip(
+                                        selected = isIncluded,
+                                        onClick = {
+                                            selectedNotDoneActivities = if (isIncluded) selectedNotDoneActivities - actLabel else selectedNotDoneActivities + actLabel
+                                        },
+                                        label = { Text("○ $actLabel", maxLines = 1) },
+                                        colors = chipColors
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2-Tap + Biometric/PIN Gate for Optional Private Habits (never revealed unless unlocked)
+                    ForgeCard(
+                        level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
+                        borderColor = if (privateHabitsUnlocked) Emerald500.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Partner Check-In • Private Vault",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (privateHabitsUnlocked) {
+                                            "Unlocked for this share • Select any item to include"
+                                        } else if (privateUnlockTapArmed) {
+                                            "Tap once more to authenticate via Biometric / PIN"
+                                        } else {
+                                            "Hidden by default • Tap twice to unlock"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (privateUnlockTapArmed) Amber500 else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                com.focusforge.app.ui.components.ForgeActionPill(
+                                    text = when {
+                                        privateHabitsUnlocked -> "Lock"
+                                        privateUnlockTapArmed -> "Verify (2/2)"
+                                        else -> "Unlock (1/2)"
+                                    },
+                                    isPrimary = privateUnlockTapArmed || privateHabitsUnlocked,
+                                    onClick = {
+                                        when {
+                                            privateHabitsUnlocked -> {
+                                                privateHabitsUnlocked = false
+                                                privateUnlockTapArmed = false
+                                                selectedBadActivityIds = emptySet()
+                                                shareOptions = shareOptions.copy(showBadActivities = false)
+                                            }
+                                            privateUnlockTapArmed -> authenticatePrivateShare()
+                                            else -> privateUnlockTapArmed = true
+                                        }
+                                    }
+                                )
+                            }
+                            if (privateHabitsUnlocked) {
+                                if (uiState.badActivityShareItems.isEmpty()) {
+                                    Text(
+                                        text = "No private habits configured.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    @OptIn(ExperimentalLayoutApi::class)
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        uiState.badActivityShareItems.forEach { badItem ->
+                                            val isSelected = badItem.id in selectedBadActivityIds
+                                            val statusStr = if (badItem.slipsToday == 0) "Clean" else "${badItem.slipsToday} slip"
+                                            FilterChip(
+                                                selected = isSelected,
+                                                onClick = {
+                                                    val next = if (isSelected) selectedBadActivityIds - badItem.id else selectedBadActivityIds + badItem.id
+                                                    selectedBadActivityIds = next
+                                                    shareOptions = shareOptions.copy(showBadActivities = next.isNotEmpty())
+                                                },
+                                                label = { Text("${badItem.name} ($statusStr)", maxLines = 1) },
+                                                colors = chipColors
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (shareOptions.showName) {
                         OutlinedTextField(
                             value = shareName,
@@ -1890,25 +2326,107 @@ fun HomeScreen(
                         }
                     }
 
-                    OutlinedTextField(
+                    com.focusforge.app.ui.components.ForgeTextField(
                         value = nameDraft,
                         onValueChange = { nameDraft = it },
-                        label = { Text("Display Name") },
-                        placeholder = { Text("Enter your name") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        label = "Display Name",
+                        placeholder = "Enter your name",
+                        singleLine = true
                     )
 
-                    OutlinedTextField(
+                    com.focusforge.app.ui.components.ForgeTextField(
                         value = roleDraft,
                         onValueChange = { roleDraft = it },
-                        label = { Text("What You Do / Focus Role") },
-                        placeholder = { Text("e.g., Student, Deep Builder, Creator") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        label = "What You Do / Focus Role",
+                        placeholder = "e.g., Student, Deep Builder, Creator",
+                        singleLine = true
                     )
+
+                    // Appearance Personalization
+                    val curEffects by com.focusforge.app.ui.theme.AppearancePreferences.effectsMode.collectAsState()
+                    val curDensity by com.focusforge.app.ui.theme.AppearancePreferences.uiDensity.collectAsState()
+                    val curTheme by com.focusforge.app.ui.theme.AppearancePreferences.themePreference.collectAsState()
+                    val curHaptics by com.focusforge.app.ui.theme.AppearancePreferences.hapticsEnabled.collectAsState()
+                    val curQuiet by com.focusforge.app.ui.theme.AppearancePreferences.quietMode.collectAsState()
+                    ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                "Appearance",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
+                            )
+                            Text("Glass & Motion Effects", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                com.focusforge.app.ui.theme.EffectsMode.entries.forEach { mode ->
+                                    com.focusforge.app.ui.components.ForgeActionPill(
+                                        text = mode.label,
+                                        isPrimary = curEffects == mode,
+                                        onClick = { com.focusforge.app.ui.theme.AppearancePreferences.setEffectsMode(context, mode) }
+                                    )
+                                }
+                            }
+                            Text("Theme", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                com.focusforge.app.ui.theme.ThemePreference.entries.forEach { pref ->
+                                    com.focusforge.app.ui.components.ForgeActionPill(
+                                        text = pref.label,
+                                        isPrimary = curTheme == pref,
+                                        onClick = { com.focusforge.app.ui.theme.AppearancePreferences.setThemePreference(context, pref) }
+                                    )
+                                }
+                            }
+                            Text("Density", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                com.focusforge.app.ui.theme.UiDensity.entries.forEach { dens ->
+                                    com.focusforge.app.ui.components.ForgeActionPill(
+                                        text = dens.label,
+                                        isPrimary = curDensity == dens,
+                                        onClick = { com.focusforge.app.ui.theme.AppearancePreferences.setUiDensity(context, dens) }
+                                    )
+                                }
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Haptics", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                com.focusforge.app.ui.components.ForgeSwitch(
+                                    checked = curHaptics,
+                                    onCheckedChange = { com.focusforge.app.ui.theme.AppearancePreferences.setHapticsEnabled(context, it) },
+                                    contentDescription = "Toggle Haptics"
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Quiet Mode (No celebrations)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                com.focusforge.app.ui.components.ForgeSwitch(
+                                    checked = curQuiet,
+                                    onCheckedChange = { com.focusforge.app.ui.theme.AppearancePreferences.setQuietMode(context, it) },
+                                    contentDescription = "Toggle Quiet Mode"
+                                )
+                            }
+                        }
+                    }
+
+                    // Private Habit Vault discovery guide (never discloses hidden items)
+                    ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Private Habit Vault",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
+                            )
+                            Text(
+                                text = "Bad Habits (Zero Done) stay hidden from lists, timelines, and widgets. To view slips and resisted wins, go to Schedule → Activities and double-tap the Activities tab pill or summary banner (Biometric / PIN).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
                     // Daily Auto-Backup + Specific Time Selection
                     ForgeCard(
@@ -2523,15 +3041,20 @@ private fun SevenDayFocusChartCard(
     weekDeepMinutes: Int
 ) {
     if (days.isEmpty()) return
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    val radii = com.focusforge.app.ui.theme.LocalSanctuaryRadii.current
+    val resolvedEffects = com.focusforge.app.ui.theme.LocalResolvedEffects.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val emeraldText = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
     var selectedIdx by remember(days.size) { mutableIntStateOf(days.lastIndex) }
     val selectedDay = days.getOrElse(selectedIdx) { days.last() }
     val maxMinutes = (days.maxOfOrNull { it.deepMinutes + it.shallowMinutes } ?: 0).coerceAtLeast(30)
 
     ForgeCard(
         borderColor = Emerald500.copy(alpha = 0.28f),
-        cornerRadius = 22.dp
+        cornerRadius = radii.standard
     ) {
-        Column(modifier = Modifier.padding(20.dp)) {
+        Column(modifier = Modifier.padding(spacing.cardPadding + 4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2556,8 +3079,8 @@ private fun SevenDayFocusChartCard(
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(radii.subtle),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f),
                     border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f))
                 ) {
                     Column(
@@ -2566,9 +3089,9 @@ private fun SevenDayFocusChartCard(
                     ) {
                         Text(
                             text = TimeUtils.formatMinutesToDuration(weekDeepMinutes),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
-                            color = Emerald500
+                            color = emeraldText
                         )
                         Text(
                             text = "deep work",
@@ -2594,12 +3117,20 @@ private fun SevenDayFocusChartCard(
                     val shallowRatio = day.shallowMinutes.toFloat() / maxMinutes.toFloat()
                     val animatedDeepHeight by animateDpAsState(
                         targetValue = if (day.deepMinutes > 0) (76f * deepRatio).dp.coerceAtLeast(6.dp) else 0.dp,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        animationSpec = if (resolvedEffects == com.focusforge.app.ui.theme.ResolvedEffects.OFF) {
+                            snap()
+                        } else {
+                            spring(stiffness = Spring.StiffnessMediumLow)
+                        },
                         label = "deepBar"
                     )
                     val animatedShallowHeight by animateDpAsState(
                         targetValue = if (day.shallowMinutes > 0) (76f * shallowRatio).dp.coerceAtLeast(4.dp) else 0.dp,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        animationSpec = if (resolvedEffects == com.focusforge.app.ui.theme.ResolvedEffects.OFF) {
+                            snap()
+                        } else {
+                            spring(stiffness = Spring.StiffnessMediumLow)
+                        },
                         label = "shallowBar"
                     )
                     val highlightBg by animateColorAsState(
@@ -2652,7 +3183,8 @@ private fun SevenDayFocusChartCard(
                             text = day.shortLabel,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
@@ -2660,12 +3192,7 @@ private fun SevenDayFocusChartCard(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+            ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2686,20 +3213,20 @@ private fun SevenDayFocusChartCard(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "${TimeUtils.formatMinutesToDuration(selectedDay.deepMinutes)} deep focus",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = Emerald500.copy(alpha = 0.14f),
+                        color = Emerald500.copy(alpha = if (isDark) 0.16f else 0.12f),
                         border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = TimeUtils.formatMinutesToDuration(selectedDay.deepMinutes),
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.Bold,
-                            color = Emerald500,
+                            color = emeraldText,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -2711,25 +3238,28 @@ private fun SevenDayFocusChartCard(
 
 @Composable
 private fun TodaySessionItem(session: Session) {
-    ForgeCard(cornerRadius = 16.dp, elevation = 1.dp) {
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(spacing.cardPadding),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val isDeep = session.type == SessionType.DEEP
                     val isBreak = session.subject.contains("Break", ignoreCase = true)
                     val badgeColor = when {
                         isBreak -> Color(0xFF0EA5E9)
-                        isDeep -> Emerald600
-                        else -> Color(0xFFD97706)
+                        isDeep -> Emerald500
+                        else -> Amber500
                     }
+                    val badgeText = com.focusforge.app.ui.components.adaptiveAccentTextColor(badgeColor, isDark)
                     Surface(
-                        color = badgeColor.copy(alpha = 0.15f),
+                        color = badgeColor.copy(alpha = if (isDark) 0.16f else 0.12f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Row(
@@ -2739,8 +3269,8 @@ private fun TodaySessionItem(session: Session) {
                             Icon(
                                 imageVector = if (isDeep) Icons.Default.Bolt else Icons.Default.Coffee,
                                 contentDescription = if (isDeep) "Deep Work" else "Shallow Work",
-                                tint = badgeColor,
-                                modifier = Modifier.size(16.dp)
+                                tint = badgeText,
+                                modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
@@ -2751,14 +3281,14 @@ private fun TodaySessionItem(session: Session) {
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = badgeColor
+                                color = badgeText
                             )
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = TimeUtils.formatEpochToTimeOnly(session.startTime),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -2769,14 +3299,18 @@ private fun TodaySessionItem(session: Session) {
                     text = session.subject,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
 
                 if (session.topic.isNotBlank()) {
                     Text(
-                        text = session.topic,
+                        text = com.focusforge.app.util.ReminderMessageFormatter.cleanDisplayTopic(session.topic),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -2784,7 +3318,7 @@ private fun TodaySessionItem(session: Session) {
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = "${session.durationMin}m",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -2798,7 +3332,7 @@ private fun TodaySessionItem(session: Session) {
                     Spacer(modifier = Modifier.width(2.dp))
                     Text(
                         text = "${session.focusRating}/5",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

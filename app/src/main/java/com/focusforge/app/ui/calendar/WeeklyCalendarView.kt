@@ -468,7 +468,10 @@ fun WeeklyCalendarView(
                     modifier = Modifier.heightIn(max = 360.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(segments) { seg ->
+                    items(
+                        items = segments,
+                        key = { "${it.block.id}_${it.block.startMinuteOfDay}" }
+                    ) { seg ->
                         val block = seg.block
                         val type = BlockType.fromStringOrDefault(block.blockType)
                         val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji

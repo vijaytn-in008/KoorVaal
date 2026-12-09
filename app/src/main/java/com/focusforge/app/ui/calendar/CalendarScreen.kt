@@ -1,5 +1,9 @@
 package com.focusforge.app.ui.calendar
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,9 +13,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,16 +46,19 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -61,31 +69,58 @@ import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.PendingAttendancePrompt
 import com.focusforge.app.scheduling.PendingSleepPrompt
+import com.focusforge.app.ui.components.ForgeActionPill
+import com.focusforge.app.ui.components.ForgeButton
+import com.focusforge.app.ui.components.ForgeButtonStyle
 import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.components.ForgeDialogContainer
+import com.focusforge.app.ui.components.ForgeTopBar
+import com.focusforge.app.ui.components.SanctuaryAmbientBackground
 import com.focusforge.app.ui.components.StrictWeakeningGateDialog
+import com.focusforge.app.ui.components.adaptiveAccentTextColor
+import com.focusforge.app.ui.theme.Emerald500
+import com.focusforge.app.ui.theme.Emerald600
+import com.focusforge.app.ui.theme.GlassLevel
+import com.focusforge.app.ui.theme.LocalQuickAddController
+import com.focusforge.app.ui.theme.LocalSanctuarySpacing
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalendarScreen(
-    viewModel: CalendarViewModel
+    viewModel: CalendarViewModel,
+    unifiedDayViewModel: UnifiedDayViewModel = androidx.hilt.navigation.compose.hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val dayUiState by unifiedDayViewModel.uiState.collectAsState()
     val pendingWidgetAction by com.focusforge.app.widget.WidgetActionBus.pendingAction.collectAsState()
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                unifiedDayViewModel.refreshLocalSnapshots()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     androidx.compose.runtime.LaunchedEffect(pendingWidgetAction) {
+        val draftTitle = com.focusforge.app.widget.WidgetActionBus.pendingDraftTitle.orEmpty()
+        val fromQuickAdd = com.focusforge.app.widget.WidgetActionBus.pendingFromQuickAdd
         when (pendingWidgetAction) {
             com.focusforge.app.widget.KoorVaalWidgetUpdater.ACTION_CREATE_BLOCK -> {
-                viewModel.openCreateFlow(CreateItemKind.EVENT)
+                viewModel.openCreateFlow(CreateItemKind.EVENT, initialTitle = draftTitle, fromQuickAdd = fromQuickAdd)
                 com.focusforge.app.widget.WidgetActionBus.consume()
             }
             com.focusforge.app.widget.KoorVaalWidgetUpdater.ACTION_CREATE_TASK -> {
                 viewModel.setSection(ScheduleSection.TASKS)
-                viewModel.openCreateFlow(CreateItemKind.TASK)
+                viewModel.openCreateFlow(CreateItemKind.TASK, initialTitle = draftTitle, fromQuickAdd = fromQuickAdd)
                 com.focusforge.app.widget.WidgetActionBus.consume()
             }
             com.focusforge.app.widget.KoorVaalWidgetUpdater.ACTION_LOG_ACTIVITY -> {
                 viewModel.setSection(ScheduleSection.ACTIVITIES)
-                viewModel.openCreateFlow(CreateItemKind.ACTIVITY)
+                viewModel.openCreateFlow(CreateItemKind.ACTIVITY, initialTitle = draftTitle, fromQuickAdd = fromQuickAdd)
                 com.focusforge.app.widget.WidgetActionBus.consume()
             }
         }
@@ -201,15 +236,22 @@ fun CalendarScreen(
         )
     }
 
+    val quickAddController = LocalQuickAddController.current
     if (uiState.isEditorOpen) {
+        BackHandler { viewModel.closeEditor() }
+        DisposableEffect(quickAddController) {
+            quickAddController?.pushSuppress()
+            onDispose { quickAddController?.popSuppress() }
+        }
         BlockEditorScreen(
             createKind = uiState.createKind,
+            openedFromQuickAdd = uiState.openedFromQuickAdd,
             eventState = uiState.editor,
             taskState = uiState.taskDraft,
             activityState = uiState.activityDraft,
             customCategories = uiState.customCategories,
             editingCustomCategory = uiState.editingCustomCategory,
-            activities = uiState.activityItems.map { it.activity },
+            activities = uiState.activityItems.map { it.activity }.filter { it.goalType != ActivityGoalType.AVOID_ZERO.name },
             availableBlocks = uiState.allBlocks,
             allTasks = uiState.allTasks,
             installedApps = uiState.installedApps,
@@ -233,66 +275,138 @@ fun CalendarScreen(
         return
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text("Schedule") },
-                actions = {
+    val spacing = LocalSanctuarySpacing.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val hostActivity = ctx as? androidx.fragment.app.FragmentActivity
+    var showPrivateHabitVault by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                showPrivateHabitVault = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val openPrivateHabitVault = remember(hostActivity) {
+        {
+            if (hostActivity != null) {
+                val bm = androidx.biometric.BiometricManager.from(hostActivity)
+                val authTypes = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                if (bm.canAuthenticate(authTypes) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
+                    val prompt = androidx.biometric.BiometricPrompt(
+                        hostActivity,
+                        androidx.core.content.ContextCompat.getMainExecutor(hostActivity),
+                        object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
+                                showPrivateHabitVault = true
+                            }
+                        }
+                    )
+                    val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                        .setTitle("Private Vault")
+                        .setSubtitle("Authenticate to open hidden items")
+                        .setAllowedAuthenticators(authTypes)
+                        .build()
+                    prompt.authenticate(info)
+                } else {
+                    showPrivateHabitVault = true
+                }
+            } else {
+                showPrivateHabitVault = true
+            }
+        }
+    }
+
+    SanctuaryAmbientBackground {
+        Column(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            ForgeTopBar(
+                title = "Schedule",
+                subtitle = when (uiState.activeSection) {
+                    ScheduleSection.CALENDAR -> "Time blocks & daily focus flow"
+                    ScheduleSection.TASKS -> "Open & upcoming tasks"
+                    ScheduleSection.ACTIVITIES -> "Daily & weekly habits"
+                },
+                action = {
                     if (uiState.activeSection == ScheduleSection.CALENDAR) {
                         Row(
-                            modifier = Modifier.padding(end = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FilterChip(
-                                selected = uiState.viewMode == CalendarViewMode.WEEKLY,
-                                onClick = { viewModel.setViewMode(CalendarViewMode.WEEKLY) },
-                                label = { Text("Week") }
-                            )
-                            FilterChip(
-                                selected = uiState.viewMode == CalendarViewMode.DAY_DETAIL,
-                                onClick = { viewModel.setViewMode(CalendarViewMode.DAY_DETAIL) },
-                                label = { Text("Day") }
-                            )
-                            FilterChip(
-                                selected = uiState.viewMode == CalendarViewMode.MONTHLY,
-                                onClick = { viewModel.setViewMode(CalendarViewMode.MONTHLY) },
-                                label = { Text("Month") }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(
+                                        CalendarViewMode.TIMELINE to "Today",
+                                        CalendarViewMode.WEEKLY to "Week",
+                                        CalendarViewMode.MONTHLY to "Month"
+                                    ).forEach { (mode, label) ->
+                                        val sel = uiState.viewMode == mode || (mode == CalendarViewMode.WEEKLY && uiState.viewMode == CalendarViewMode.DAY_DETAIL)
+                                        Surface(
+                                            onClick = { viewModel.setViewMode(mode) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (sel) Emerald600 else Color.Transparent,
+                                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ForgeActionPill(
+                                text = "+ New",
+                                isPrimary = true,
+                                onClick = { viewModel.openCreateFlow(CreateItemKind.EVENT) }
                             )
                         }
+                    } else {
+                        ForgeActionPill(
+                            text = if (uiState.activeSection == ScheduleSection.TASKS) "+ New Task" else "+ New Activity",
+                            isPrimary = true,
+                            onClick = {
+                                val defaultKind = when (uiState.activeSection) {
+                                    ScheduleSection.TASKS -> CreateItemKind.TASK
+                                    ScheduleSection.ACTIVITIES -> CreateItemKind.ACTIVITY
+                                    ScheduleSection.CALENDAR -> uiState.createKind
+                                }
+                                viewModel.openCreateFlow(initialKind = defaultKind)
+                            }
+                        )
                     }
                 }
             )
-        },
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    val defaultKind = when (uiState.activeSection) {
-                        ScheduleSection.TASKS -> CreateItemKind.TASK
-                        ScheduleSection.ACTIVITIES -> CreateItemKind.ACTIVITY
-                        ScheduleSection.CALENDAR -> uiState.createKind
-                    }
-                    viewModel.openCreateFlow(initialKind = defaultKind)
-                }
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Create")
-            }
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+
             // Segmented control: Calendar | Tasks | Activities
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = spacing.screenPaddingHorizontal, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -302,11 +416,21 @@ fun CalendarScreen(
                 ) {
                     ScheduleSection.entries.forEach { section ->
                         val selected = uiState.activeSection == section
+                        @OptIn(ExperimentalFoundationApi::class)
                         Surface(
-                            onClick = { viewModel.setSection(section) },
                             shape = RoundedCornerShape(12.dp),
-                            color = if (selected) com.focusforge.app.ui.theme.Emerald600 else androidx.compose.ui.graphics.Color.Transparent,
-                            modifier = Modifier.weight(1f)
+                            color = if (selected) Emerald600 else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 40.dp)
+                                .combinedClickable(
+                                    onClick = { viewModel.setSection(section) },
+                                    onDoubleClick = {
+                                        if (section == ScheduleSection.ACTIVITIES) {
+                                            openPrivateHabitVault()
+                                        }
+                                    }
+                                )
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -316,7 +440,7 @@ fun CalendarScreen(
                                     text = section.label,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -330,6 +454,42 @@ fun CalendarScreen(
                         uiState.customCategories.associateBy { it.id }
                     }
                     when (uiState.viewMode) {
+                        CalendarViewMode.TIMELINE -> {
+                            UnifiedDayTimelineView(
+                                uiState = dayUiState,
+                                onSelectDate = unifiedDayViewModel::selectDate,
+                                onJumpToToday = unifiedDayViewModel::jumpToToday,
+                                onShiftWeek = unifiedDayViewModel::shiftWeek,
+                                onSelectFilter = unifiedDayViewModel::selectFilter,
+                                onTickNow = unifiedDayViewModel::tickNow,
+                                onStartTimerForBlock = { block ->
+                                    viewModel.startTimerForBlock(block)
+                                    unifiedDayViewModel.refreshLocalSnapshots()
+                                },
+                                onEditBlock = viewModel::openEditBlockEditor,
+                                onSetBlockStatus = unifiedDayViewModel::setBlockStatusForToday,
+                                onSkipBlockWithReason = unifiedDayViewModel::skipBlockWithReason,
+                                onRestoreSkippedBlock = unifiedDayViewModel::restoreSkippedBlock,
+                                onTickTask = viewModel::onTickTask,
+                                onEditTask = viewModel::openEditTaskEditor,
+                                onRescheduleTaskToTomorrow = unifiedDayViewModel::rescheduleTaskToTomorrow,
+                                onLogActivityQuick = { act, mins -> viewModel.logActivityQuick(act, mins) },
+                                onUndoActivityLogToday = unifiedDayViewModel::undoLastActivityLogToday,
+                                onSetTodayActivityTotal = unifiedDayViewModel::setTodayActivityTotal,
+                                onEditActivity = viewModel::openEditActivityEditor,
+                                onAddInlineNote = unifiedDayViewModel::addInlineNote,
+                                onDeleteNote = unifiedDayViewModel::deleteNote,
+                                onAddNewBlockForDay = { isoDay ->
+                                    viewModel.openCreateFlow(CreateItemKind.EVENT, isoDay)
+                                },
+                                onAddNewTask = {
+                                    viewModel.openCreateFlow(CreateItemKind.TASK)
+                                },
+                                onAddNewActivity = {
+                                    viewModel.openCreateFlow(CreateItemKind.ACTIVITY)
+                                }
+                            )
+                        }
                         CalendarViewMode.WEEKLY -> {
                             WeeklyCalendarView(
                                 todayIso = uiState.todayIso,
@@ -369,6 +529,7 @@ fun CalendarScreen(
                                 onToggleEnabled = viewModel::toggleBlockEnabled,
                                 onStartTimerForBlock = viewModel::startTimerForBlock,
                                 onTickTask = viewModel::onTickTask,
+                                onSetBlockStatusForToday = viewModel::setBlockStatusForToday,
                                 blockRunsById = if (uiState.selectedDayIso == uiState.todayIso) uiState.todayBlockRuns else emptyMap()
                             )
                         }
@@ -398,14 +559,39 @@ fun CalendarScreen(
                     ActivitiesListView(
                         items = uiState.activityItems,
                         onLogQuick = { act -> viewModel.logActivityQuick(act) },
+                        onUndoToday = { act -> viewModel.undoLastActivityLogToday(act, isResisted = false) },
+                        onSetTodayTotal = { act, total -> viewModel.setTodayActivityTotal(act, total) },
                         onChooseNextGoal = viewModel::chooseNextGoal,
                         onDismissNextGoal = viewModel::dismissNextGoal,
                         onEditActivity = viewModel::openEditActivityEditor,
                         onDeleteActivity = { activityToDelete = it },
-                        onAddActivity = { viewModel.openCreateFlow(CreateItemKind.ACTIVITY) }
+                        onAddActivity = { viewModel.openCreateFlow(CreateItemKind.ACTIVITY) },
+                        onOpenPrivateVault = openPrivateHabitVault
                     )
                 }
             }
+        }
+
+        if (showPrivateHabitVault) {
+            val badItems = uiState.activityItems.filter {
+                it.activity.goalType == ActivityGoalType.AVOID_ZERO.name
+            }
+            PrivateHabitVaultDialog(
+                badItems = badItems,
+                onLogSlip = { act -> viewModel.logActivityQuick(act) },
+                onUndoSlip = { act -> viewModel.undoLastActivityLogToday(act, isResisted = false) },
+                onLogResisted = { act -> viewModel.logActivityResisted(act) },
+                onUndoResisted = { act -> viewModel.undoLastActivityLogToday(act, isResisted = true) },
+                onEditActivity = { act ->
+                    showPrivateHabitVault = false
+                    viewModel.openEditActivityEditor(act)
+                },
+                onDeleteActivity = { act ->
+                    showPrivateHabitVault = false
+                    activityToDelete = act
+                },
+                onDismiss = { showPrivateHabitVault = false }
+            )
         }
     }
 }
@@ -441,6 +627,39 @@ private fun TasksListView(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item(key = "tasks_full_form_cta") {
+            ForgeCard(
+                level = GlassLevel.SUBTLE,
+                borderColor = Emerald500.copy(alpha = 0.35f),
+                onClick = onAddTask
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Plan a Detailed Task",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Set due date, time block, focus mode, blocked apps & reminder",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    ForgeActionPill(
+                        text = "+ Plan Task",
+                        isPrimary = true,
+                        onClick = onAddTask
+                    )
+                }
+            }
+        }
         if (scheduled.isNotEmpty()) {
             item { Text("Today & Upcoming", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
             items(scheduled, key = { it.id }) { task ->
@@ -552,19 +771,97 @@ private fun TaskRowCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun ActivitiesListView(
     items: List<ActivityProgressItem>,
     onLogQuick: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onUndoToday: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onSetTodayTotal: (com.focusforge.app.data.local.entity.ActivityEntity, Int) -> Unit,
     onChooseNextGoal: (com.focusforge.app.data.local.entity.ActivityEntity, String, Int) -> Unit,
     onDismissNextGoal: (com.focusforge.app.data.local.entity.ActivityEntity, String) -> Unit,
     onEditActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onDeleteActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
-    onAddActivity: () -> Unit
+    onAddActivity: () -> Unit,
+    onOpenPrivateVault: () -> Unit
 ) {
-    if (items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+    var adjustingItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
+
+    adjustingItem?.let { target ->
+        val act = target.activity
+        val isMinutes = act.goalType.startsWith("MINUTES_")
+        var draftVal by remember(target.todayProgress) { mutableStateOf(target.todayProgress.toString()) }
+        AlertDialog(
+            onDismissRequest = { adjustingItem = null },
+            title = { Text("Fix Today's Status • ${act.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Logged today: ${target.todayProgress}${if (isMinutes) " min" else " times"}. Update or reset if you tapped by mistake.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = draftVal,
+                        onValueChange = { raw -> draftVal = raw.filter { it.isDigit() }.take(4) },
+                        label = { Text(if (isMinutes) "Today's total (minutes)" else "Today's total (count)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onUndoToday(act)
+                                adjustingItem = null
+                            },
+                            enabled = target.todayProgress > 0,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Undo Last")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSetTodayTotal(act, 0)
+                                adjustingItem = null
+                            },
+                            enabled = target.todayProgress > 0,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Reset to 0", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetTodayTotal(act, draftVal.toIntOrNull() ?: 0)
+                        adjustingItem = null
+                    }
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { adjustingItem = null }) { Text("Cancel") }
+            }
+        )
+    }
+    // Privacy rule: NEVER display AVOID_ZERO (Bad Activities) anywhere in the regular UI.
+    // Even if there are hidden items, show the standard empty state if no regular activities exist.
+    val goodItems = items.filter {
+        it.activity.goalType != ActivityGoalType.AVOID_ZERO.name
+    }
+    if (goodItems.isEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .combinedClickable(
+                    onClick = {},
+                    onDoubleClick = onOpenPrivateVault
+                ),
+            contentAlignment = Alignment.Center
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("No activities yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
@@ -576,47 +873,6 @@ private fun ActivitiesListView(
             }
         }
         return
-    }
-
-    val goodItems = items.filter {
-        it.activity.goalType != ActivityGoalType.AVOID_ZERO.name || it.activity.goalValue == -1
-    }
-    val badItems = items.filter {
-        it.activity.goalType == ActivityGoalType.AVOID_ZERO.name && it.activity.goalValue != -1
-    }
-    var cravingHelpActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
-    var isBadVaultUnlocked by remember { mutableStateOf(false) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val hostActivity = ctx as? androidx.fragment.app.FragmentActivity
-    val unlockBadVault = remember(hostActivity) {
-        {
-            if (hostActivity != null) {
-                val bm = androidx.biometric.BiometricManager.from(hostActivity)
-                val authTypes = androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
-                if (bm.canAuthenticate(authTypes) == androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS) {
-                    val prompt = androidx.biometric.BiometricPrompt(
-                        hostActivity,
-                        androidx.core.content.ContextCompat.getMainExecutor(hostActivity),
-                        object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
-                            override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) {
-                                isBadVaultUnlocked = true
-                            }
-                        }
-                    )
-                    val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
-                        .setTitle("Unlock Bad Activities Vault")
-                        .setSubtitle("Authenticate to view Zero-Done habits or log slips")
-                        .setAllowedAuthenticators(authTypes)
-                        .build()
-                    prompt.authenticate(info)
-                } else {
-                    isBadVaultUnlocked = true
-                }
-            } else {
-                isBadVaultUnlocked = true
-            }
-        }
     }
 
     val notStartedCount = goodItems.count { it.weeklyProgress <= 0 }
@@ -633,6 +889,10 @@ private fun ActivitiesListView(
     ) {
         item(key = "activities_summary_banner") {
             ForgeCard(
+                modifier = Modifier.combinedClickable(
+                    onClick = {},
+                    onDoubleClick = onOpenPrivateVault
+                ),
                 borderColor = if (notStartedCount > 0 || inProgressCount > 0) {
                     MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
                 } else {
@@ -657,6 +917,16 @@ private fun ActivitiesListView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        ForgeActionPill(
+                            text = "+ Plan Activity",
+                            isPrimary = true,
+                            onClick = onAddActivity
+                        )
+                    }
                 }
             }
         }
@@ -812,19 +1082,39 @@ private fun ActivitiesListView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = progressText,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(onClick = { onLogQuick(act) }) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                when {
-                                    isCompleted -> "Log +"
-                                    isNotStarted -> "Start Now"
-                                    else -> "Log Progress"
-                                }
+                                text = progressText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Text(
+                                text = "Today: ${item.todayProgress}${if (isMinutes) " min" else if (unit.isNotEmpty()) " $unit" else ""}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (item.todayProgress > 0) {
+                                OutlinedButton(
+                                    onClick = { adjustingItem = item },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Fix Today", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            Button(onClick = { onLogQuick(act) }) {
+                                Text(
+                                    when {
+                                        isCompleted -> if (isMinutes) "+15m" else "Log +"
+                                        isNotStarted -> "Start Now"
+                                        else -> if (isMinutes) "+15m" else "Log Progress"
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -849,130 +1139,220 @@ private fun ActivitiesListView(
                 }
             }
         }
+    }
+}
 
-        if (badItems.isNotEmpty()) {
-            item(key = "bad_activities_vault_header") {
-                ForgeCard(
-                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f),
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+@Composable
+private fun PrivateHabitVaultDialog(
+    badItems: List<ActivityProgressItem>,
+    onLogSlip: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onUndoSlip: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onLogResisted: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onUndoResisted: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onEditActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onDeleteActivity: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val spacing = LocalSanctuarySpacing.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var cravingHelpActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
+
+    val todaySlipsTotal = badItems.sumOf { it.weeklyProgress }
+    val todayResistedTotal = badItems.sumOf { it.resistedCount }
+    val allTimeSlipsTotal = badItems.sumOf { it.totalSlips }
+    val allTimeResistedTotal = badItems.sumOf { it.totalResisted }
+
+    ForgeDialogContainer(
+        onDismissRequest = onDismiss,
+        title = "Private Habit Vault",
+        subtitle = "Zero-Done tracking • Auto-locks when you leave",
+        accentColor = MaterialTheme.colorScheme.error,
+        content = {
+            if (badItems.isEmpty()) {
+                ForgeCard(level = GlassLevel.SUBTLE) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(spacing.cardPadding),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "No hidden habits yet",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Create an Activity with goal \"Bad Activity (Zero Done)\" to track slips and resisted urges privately here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(spacing.cardGap)
+                ) {
+                    ForgeCard(level = GlassLevel.SUBTLE, accentColor = Emerald500) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.cardPadding, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = "Bad Activities Vault (${badItems.size})",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "Today: $todayResistedTotal resisted • $todaySlipsTotal slip(s)",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.error
+                                color = adaptiveAccentTextColor(
+                                    if (todaySlipsTotal == 0) Emerald500 else MaterialTheme.colorScheme.error,
+                                    isDark
+                                )
                             )
                             Text(
-                                text = if (isBadVaultUnlocked) {
-                                    "Zero-Done tracking unlocked • Stay clean today"
-                                } else {
-                                    "Locked behind Biometric / PIN authentication"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "All time: $allTimeResistedTotal resisted • $allTimeSlipsTotal slip(s) recorded",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (isBadVaultUnlocked) {
-                            OutlinedButton(onClick = { isBadVaultUnlocked = false }) {
-                                Text("Lock")
-                            }
-                        } else {
-                            Button(
-                                onClick = { unlockBadVault() },
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Text("Unlock")
-                            }
-                        }
                     }
-                }
-            }
 
-            if (isBadVaultUnlocked) {
-                items(badItems, key = { "bad_${it.activity.id}" }) { item ->
-                    val act = item.activity
-                    val slipsToday = item.weeklyProgress
-                    val isClean = slipsToday == 0
-                    ForgeCard(
-                        borderColor = if (isClean) androidx.compose.ui.graphics.Color(0xFF10B981).copy(alpha = 0.55f) else MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                    badItems.forEach { item ->
+                        val act = item.activity
+                        val slipsToday = item.weeklyProgress
+                        val resistedToday = item.resistedCount
+                        val isClean = slipsToday == 0
+                        val accent = if (isClean) Emerald500 else MaterialTheme.colorScheme.error
+                        val readableAccent = adaptiveAccentTextColor(accent, isDark)
+                        ForgeCard(
+                            level = GlassLevel.STANDARD,
+                            accentColor = accent,
+                            borderColor = accent.copy(alpha = 0.55f)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(spacing.cardPadding),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(act.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text(
-                                        text = if (isClean) "0 Slips Today • Pattern Breaking ✓" else "$slipsToday Slip(s) Today • Urge Triggered",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isClean) androidx.compose.ui.graphics.Color(0xFF10B981) else MaterialTheme.colorScheme.error
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = act.name,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isClean) {
+                                                "Clean today • $resistedToday resisted • 0 slips"
+                                            } else {
+                                                "$slipsToday slip(s) • $resistedToday resisted today"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.Bold,
+                                            color = readableAccent
+                                        )
+                                        Text(
+                                            text = "All time: ${item.totalResisted} resisted • ${item.totalSlips} slip(s)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Row {
+                                        IconButton(onClick = { onEditActivity(act) }) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Edit ${act.name}")
+                                        }
+                                        IconButton(onClick = { onDeleteActivity(act) }) {
+                                            Icon(Icons.Default.Delete, contentDescription = "Delete ${act.name}")
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ForgeButton(
+                                        text = "Resisted (+1)",
+                                        onClick = { onLogResisted(act) },
+                                        style = ForgeButtonStyle.PRIMARY,
+                                        accentColor = Emerald500,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ForgeButton(
+                                        text = "Log Slip (+1)",
+                                        onClick = { onLogSlip(act) },
+                                        style = ForgeButtonStyle.SECONDARY,
+                                        accentColor = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
-                                Row {
-                                    IconButton(onClick = { onEditActivity(act) }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Edit")
-                                    }
-                                    IconButton(onClick = { onDeleteActivity(act) }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete")
+                                if (resistedToday > 0 || slipsToday > 0) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (resistedToday > 0) {
+                                            ForgeActionPill(
+                                                text = "Undo Resisted (-1)",
+                                                onClick = { onUndoResisted(act) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (slipsToday > 0) {
+                                            ForgeActionPill(
+                                                text = "Undo Slip (-1)",
+                                                accentColor = MaterialTheme.colorScheme.error,
+                                                onClick = { onUndoSlip(act) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
+                                ForgeActionPill(
+                                    text = "Break Craving • Ride the urge",
                                     onClick = { cravingHelpActivity = act },
-                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                        containerColor = androidx.compose.ui.graphics.Color(0xFF10B981)
-                                    ),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Break Craving", maxLines = 1)
-                                }
-                                OutlinedButton(
-                                    onClick = { onLogQuick(act) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Log Slip (+1)", maxLines = 1)
-                                }
+                                    accentColor = Emerald500,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
                     }
+
+                    Text(
+                        text = "Tip: Double-tap the Activities tab pill or summary banner anytime to reopen this vault.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
+        },
+        actions = {
+            ForgeButton(
+                text = "Lock & Close",
+                onClick = onDismiss,
+                style = ForgeButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-    }
+    )
 
     cravingHelpActivity?.let { targetAct ->
-        AlertDialog(
+        ForgeDialogContainer(
             onDismissRequest = { cravingHelpActivity = null },
-            title = {
-                Text(
-                    text = "Break the Craving • ${targetAct.name}",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
+            title = "Break the Craving • ${targetAct.name}",
+            accentColor = Emerald500,
+            content = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = "Identity Shift: You are not someone controlled by ${targetAct.name}. Every urge you ride out weakens the habit loop.",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = androidx.compose.ui.graphics.Color(0xFF10B981)
+                        color = adaptiveAccentTextColor(Emerald500, isDark)
                     )
                     Text(
                         text = "Long-Term Cost: One quick slip feels harmless now, but repeating it drains your focus, energy, and self-trust over months and years.",
@@ -986,25 +1366,26 @@ private fun ActivitiesListView(
                     )
                 }
             },
-            confirmButton = {
-                Button(
-                    onClick = { cravingHelpActivity = null },
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                        containerColor = androidx.compose.ui.graphics.Color(0xFF10B981)
-                    )
-                ) {
-                    Text("Stay Clean ✓")
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
+            actions = {
+                ForgeButton(
+                    text = "Log Slip",
                     onClick = {
-                        onLogQuick(targetAct)
+                        onLogSlip(targetAct)
                         cravingHelpActivity = null
-                    }
-                ) {
-                    Text("Log Slip")
-                }
+                    },
+                    style = ForgeButtonStyle.SECONDARY,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f)
+                )
+                ForgeButton(
+                    text = "Resisted ✓",
+                    onClick = {
+                        onLogResisted(targetAct)
+                        cravingHelpActivity = null
+                    },
+                    accentColor = Emerald500,
+                    modifier = Modifier.weight(1f)
+                )
             }
         )
     }

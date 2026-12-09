@@ -283,8 +283,13 @@ class PolicyBridge @Inject constructor(
         workNote: String = ""
     ) {
         val now = System.currentTimeMillis()
+        val run = blockRunDao.getRunById(runId)
+        val dateKey = run?.date ?: ActivityProgressCalculator.dateKey(now)
         blockRunDao.updateAttendance(runId, attendance.name, now)
         _pendingAttendancePrompt.value = null
+        if (attendance != BlockAttendance.NOT_ATTENDED) {
+            SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        }
         val cleanNote = workNote.trim()
         if (cleanNote.isNotEmpty() && (attendance == BlockAttendance.ATTENDED || attendance == BlockAttendance.PARTLY)) {
             val type = if (BlockType.fromStringOrDefault(block.blockType) == BlockType.SHALLOW_WORK) {
@@ -304,26 +309,103 @@ class PolicyBridge @Inject constructor(
             )
         }
 
+        syncAutoActivityLogsForRun(runId, block, dateKey, attendance, now)
+    }
+
+    /**
+     * Allows changing or correcting a block's status on the same day (e.g., Done -> Partial -> Not Done -> Pending),
+     * keeping BlockRunEntity, SkippedBlockStorage, linked Activity auto-logs, and widgets in sync.
+     */
+    suspend fun setBlockAttendanceForDate(
+        block: TimeBlockEntity,
+        dateKey: String,
+        attendance: BlockAttendance
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = blockRunDao.getRunForBlockOnDate(block.id, dateKey)
+        val runId: Long
+        if (existing != null) {
+            val updatedEndedAt = if (attendance == BlockAttendance.UNANSWERED) null else (existing.endedAt ?: now)
+            blockRunDao.updateRun(
+                existing.copy(
+                    attendance = attendance.name,
+                    endedAt = updatedEndedAt,
+                    updatedAt = now
+                )
+            )
+            runId = existing.id
+        } else if (attendance != BlockAttendance.UNANSWERED) {
+            runId = blockRunDao.insertRun(
+                BlockRunEntity(
+                    blockId = block.id,
+                    date = dateKey,
+                    startedAt = now,
+                    endedAt = now,
+                    attendance = attendance.name,
+                    updatedAt = now
+                )
+            )
+        } else {
+            runId = -1L
+        }
+
+        SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        if (attendance == BlockAttendance.UNANSWERED) {
+            SkippedBlockStorage.clearBlockStarted(context, block.id, dateKey)
+        }
+        if (_pendingAttendancePrompt.value?.block?.id == block.id) {
+            _pendingAttendancePrompt.value = null
+        }
+
+        if (runId > 0L) {
+            syncAutoActivityLogsForRun(runId, block, dateKey, attendance, now)
+        }
+        com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+    }
+
+    suspend fun clearRunLogsForSkippedBlock(blockId: Long, dateKey: String) {
+        val existing = blockRunDao.getRunForBlockOnDate(blockId, dateKey) ?: return
+        val now = System.currentTimeMillis()
+        blockRunDao.updateAttendance(existing.id, BlockAttendance.NOT_ATTENDED.name, now)
+        activityDao.softDeleteAutoLogsForBlockRun(existing.id, now)
+        com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+    }
+
+    private suspend fun syncAutoActivityLogsForRun(
+        runId: Long,
+        block: TimeBlockEntity,
+        dateKey: String,
+        attendance: BlockAttendance,
+        now: Long
+    ) {
         val linkedIds = buildSet {
             block.activityId?.let { add(it) }
             block.activityIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }.forEach { add(it) }
         }
         if (attendance == BlockAttendance.ATTENDED || attendance == BlockAttendance.PARTLY) {
+            val targetMinutes = if (attendance == BlockAttendance.PARTLY) {
+                (block.durationMinutes / 2).coerceAtLeast(1)
+            } else {
+                block.durationMinutes
+            }
             for (actId in linkedIds) {
-                // Idempotent: do not double-log if already logged for this blockRunId
                 val existing = activityDao.getLogForBlockRun(actId, runId)
                 if (existing == null) {
                     activityDao.insertLog(
                         ActivityLogEntity(
                             activityId = actId,
-                            date = ActivityProgressCalculator.dateKey(now),
-                            minutes = block.durationMinutes,
+                            date = dateKey,
+                            minutes = targetMinutes,
                             source = ActivityLogSource.EVENT_AUTO.name,
                             blockRunId = runId
                         )
                     )
+                } else if (existing.minutes != targetMinutes) {
+                    activityDao.updateLogMinutes(existing.id, targetMinutes, now)
                 }
             }
+        } else {
+            activityDao.softDeleteAutoLogsForBlockRun(runId, now)
         }
     }
 

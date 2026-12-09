@@ -15,19 +15,24 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +80,18 @@ import com.focusforge.app.data.repository.PolicyStore
 import com.focusforge.app.service.AppBlockerService
 import com.focusforge.app.service.TimerService
 import com.focusforge.app.service.TimerStatus
+import com.focusforge.app.ui.components.ForgeActionPill
+import com.focusforge.app.ui.components.ForgeButton
+import com.focusforge.app.ui.components.ForgeButtonStyle
+import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.components.ForgeProgress
+import com.focusforge.app.ui.components.SanctuaryAmbientBackground
+import com.focusforge.app.ui.components.adaptiveAccentTextColor
+import com.focusforge.app.ui.theme.Emerald500
 import com.focusforge.app.ui.theme.FocusForgeTheme
+import com.focusforge.app.ui.theme.GlassLevel
+import com.focusforge.app.ui.theme.LocalSanctuaryRadii
+import com.focusforge.app.ui.theme.LocalSanctuarySpacing
 import com.focusforge.app.util.TimeUtils
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
@@ -199,291 +216,289 @@ fun BlockedAppContent(
     }
 
     var showBypassDialog by remember { mutableStateOf(false) }
+    val spacing = LocalSanctuarySpacing.current
+    val radii = LocalSanctuaryRadii.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val readableEmerald = adaptiveAccentTextColor(Emerald500, isDark)
+    val readableError = adaptiveAccentTextColor(MaterialTheme.colorScheme.error, isDark)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                        MaterialTheme.colorScheme.background
-                    )
-                )
-            )
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        // Shield status pill
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+    SanctuaryAmbientBackground(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = spacing.screenPaddingHorizontal, vertical = spacing.sectionGap),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = "SHIELD ${activeProfile.name} • FOCUS PROTECTED",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        // App icon with lock badge
-        Box(
-            modifier = Modifier.size(100.dp),
-            contentAlignment = Alignment.BottomEnd
-        ) {
-            if (appIconDrawable != null) {
-                val bitmap = remember(appIconDrawable) {
-                    appIconDrawable!!.toBitmap(200, 200).asImageBitmap()
-                }
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = appName,
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(92.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = null,
-                        modifier = Modifier.size(48.dp),
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.error),
-                contentAlignment = Alignment.Center
+            // Shield status pill
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Emerald500.copy(alpha = if (isDark) 0.18f else 0.12f),
+                border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.42f))
             ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colorScheme.onError
+                Text(
+                    text = "SHIELD ${activeProfile.name} • FOCUS PROTECTED",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = readableEmerald,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
-        }
+            Spacer(modifier = Modifier.height(16.dp))
 
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "Time to Focus",
-            style = MaterialTheme.typography.headlineMedium.copy(
-                fontWeight = FontWeight.Bold
-            ),
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val activeWork = if (timerState.status == TimerStatus.RUNNING || timerState.status == TimerStatus.PAUSED) {
-            timerState.subject
-        } else {
-            ""
-        }
-        val subtitleText = com.focusforge.app.util.ReminderMessageFormatter.formatAppBlockHook(
-            context = context,
-            activeWork = activeWork,
-            blockedTarget = when {
-                isSiteBlocked -> "this site"
-                isPrivateRule -> "this app"
-                else -> appName
-            }
-        )
-
-        Text(
-            text = com.focusforge.app.util.ReminderMessageFormatter.styleWithUserName(
-                context = context,
-                message = subtitleText,
-                highlightColor = MaterialTheme.colorScheme.primary
-            ),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        if (isSiteBlocked && blockedDomain.isNotBlank()) {
-            var domainRevealed by remember { mutableStateOf(false) }
-            val authLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.StartActivityForResult()
-            ) { res ->
-                if (res.resultCode == Activity.RESULT_OK) {
-                    domainRevealed = true
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            if (domainRevealed) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        text = "Blocked site: $blockedDomain",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-            } else {
-                TextButton(
-                    onClick = {
-                        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                        @Suppress("DEPRECATION")
-                        val confirmIntent = km?.createConfirmDeviceCredentialIntent(
-                            "Verify Identity",
-                            "Authenticate to view which site triggered this block"
-                        )
-                        if (confirmIntent != null) {
-                            authLauncher.launch(confirmIntent)
-                        } else {
-                            domainRevealed = true
-                        }
-                    }
-                ) {
-                    Text("Verify to see blocked site")
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Active Session Status Card if timer is active
-        if (timerState.status == TimerStatus.RUNNING || timerState.status == TimerStatus.PAUSED) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                ),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.HourglassTop,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column {
-                        Text(
-                            text = timerState.subject,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        if (timerState.topic.isNotBlank()) {
-                            Text(
-                                text = timerState.topic,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                            )
-                        }
-                        Text(
-                            text = "${TimeUtils.formatSecondsToTime(timerState.remainingSeconds)} remaining",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-        } else {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                ),
-                shape = RoundedCornerShape(16.dp)
+            ForgeCard(
+                level = GlassLevel.HERO,
+                accentColor = Emerald500,
+                cornerRadius = radii.hero
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(spacing.cardPadding + 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // App icon with lock badge
+                    Box(
+                        modifier = Modifier.size(96.dp),
+                        contentAlignment = Alignment.BottomEnd
+                    ) {
+                        if (appIconDrawable != null) {
+                            val bitmap = remember(appIconDrawable) {
+                                appIconDrawable!!.toBitmap(200, 200).asImageBitmap()
+                            }
+                            Image(
+                                bitmap = bitmap,
+                                contentDescription = appName,
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(88.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(44.dp),
+                                    tint = readableEmerald
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.error),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onError
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
+                    Text(
+                        text = "Time to Focus",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val activeWork = if (timerState.status == TimerStatus.RUNNING || timerState.status == TimerStatus.PAUSED) {
+                        timerState.subject
+                    } else {
+                        ""
+                    }
+                    val subtitleText = com.focusforge.app.util.ReminderMessageFormatter.formatAppBlockHook(
+                        context = context,
+                        activeWork = activeWork,
+                        blockedTarget = when {
+                            isSiteBlocked -> "this site"
+                            isPrivateRule -> "this app"
+                            else -> appName
+                        }
+                    )
+
+                    Text(
+                        text = com.focusforge.app.util.ReminderMessageFormatter.styleWithUserName(
+                            context = context,
+                            message = subtitleText,
+                            highlightColor = readableEmerald
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (isSiteBlocked && blockedDomain.isNotBlank()) {
+                        var domainRevealed by remember { mutableStateOf(false) }
+                        val authLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.StartActivityForResult()
+                        ) { res ->
+                            if (res.resultCode == Activity.RESULT_OK) {
+                                domainRevealed = true
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        if (domainRevealed) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "Blocked site: $blockedDomain",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        } else {
+                            ForgeActionPill(
+                                text = "Verify to see blocked site",
+                                onClick = {
+                                    val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                                    @Suppress("DEPRECATION")
+                                    val confirmIntent = km?.createConfirmDeviceCredentialIntent(
+                                        "Verify Identity",
+                                        "Authenticate to view which site triggered this block"
+                                    )
+                                    if (confirmIntent != null) {
+                                        authLauncher.launch(confirmIntent)
+                                    } else {
+                                        domainRevealed = true
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Active Session Status Card if timer is active
+            if (timerState.status == TimerStatus.RUNNING || timerState.status == TimerStatus.PAUSED) {
+                ForgeCard(
+                    level = GlassLevel.STANDARD,
+                    accentColor = Emerald500
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(spacing.cardPadding),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.HourglassTop,
+                            contentDescription = null,
+                            tint = readableEmerald,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = timerState.subject,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (timerState.topic.isNotBlank()) {
+                                Text(
+                                    text = timerState.topic,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "${TimeUtils.formatSecondsToTime(timerState.remainingSeconds)} remaining",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = readableEmerald
+                            )
+                        }
+                    }
+                }
+            } else {
+                ForgeCard(level = GlassLevel.SUBTLE) {
                     Text(
                         text = "Take a breath. What was your original intention?",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(spacing.cardPadding)
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(spacing.sectionGap))
 
-        // Divert to Active Task / KoorVaal Focus Action
-        Button(
-            onClick = {
-                val focusIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                }
-                context.startActivity(focusIntent)
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
+            val activeWork = if (timerState.status == TimerStatus.RUNNING || timerState.status == TimerStatus.PAUSED) {
+                timerState.subject
+            } else ""
+
+            // Primary CTA with subtle semantic glow
+            ForgeButton(
                 text = if (activeWork.isNotBlank()) "Focus on $activeWork →" else "Open KoorVaal & Focus →",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                onClick = {
+                    val focusIntent = Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    context.startActivity(focusIntent)
+                },
+                style = ForgeButtonStyle.PRIMARY,
+                glow = true,
+                accentColor = Emerald500,
+                modifier = Modifier.fillMaxWidth()
             )
-        }
 
-        Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        TextButton(onClick = onGoHome) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
+            ForgeButton(
+                text = "Return to Home Screen",
+                onClick = onGoHome,
+                style = ForgeButtonStyle.SECONDARY,
+                leadingIcon = Icons.AutoMirrored.Filled.ArrowBack,
+                modifier = Modifier.fillMaxWidth()
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Return to Home Screen")
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // Emergency Bypass trigger
-        TextButton(
-            onClick = { showBypassDialog = true }
-        ) {
-            Icon(
-                imageVector = Icons.Default.Warning,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Emergency 60-second unlock",
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.labelLarge
-            )
+            // Emergency Bypass trigger (48dp touch target)
+            TextButton(
+                onClick = { showBypassDialog = true },
+                modifier = Modifier.defaultMinSize(minHeight = spacing.minTapTarget)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = readableError
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Emergency 60-second unlock",
+                    color = readableError,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
         }
     }
 
@@ -507,6 +522,7 @@ fun HoldToConfirmBypassDialog(
     onDismiss: () -> Unit,
     onConfirmBypass: () -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var holdProgress by remember { mutableFloatStateOf(0f) }
     var isHolding by remember { mutableStateOf(false) }
     val animatedProgress by animateFloatAsState(
@@ -533,54 +549,29 @@ fun HoldToConfirmBypassDialog(
         }
     }
 
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
-        ) {
+    com.focusforge.app.ui.components.ForgeDialogContainer(
+        onDismissRequest = onDismiss,
+        title = "Emergency Bypass",
+        subtitle = "Temporarily unblock apps for 60 seconds (logged in history)",
+        accentColor = MaterialTheme.colorScheme.error,
+        content = {
             Column(
-                modifier = Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    modifier = Modifier.size(40.dp),
-                    tint = MaterialTheme.colorScheme.error
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "Emergency Bypass",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "This will temporarily unblock all apps for 60 seconds. The unlock is logged in your history.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Hold Button
                 Box(
                     modifier = Modifier
                         .size(120.dp)
                         .clip(CircleShape)
                         .background(
                             if (isHolding) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        )
+                        .border(
+                            1.5.dp,
+                            MaterialTheme.colorScheme.error.copy(alpha = if (isHolding) 0.7f else 0.35f),
+                            CircleShape
                         )
                         .pointerInput(Unit) {
                             detectTapGestures(
@@ -597,12 +588,9 @@ fun HoldToConfirmBypassDialog(
                         progress = { animatedProgress },
                         modifier = Modifier.size(120.dp),
                         color = MaterialTheme.colorScheme.error,
-                        strokeWidth = 6.dp,
+                        strokeWidth = 6.dp
                     )
-
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = if (isHolding) "HOLD..." else "PRESS & HOLD",
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -614,22 +602,27 @@ fun HoldToConfirmBypassDialog(
                         Text(
                             text = "3 SEC",
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
                             ),
-                            color = MaterialTheme.colorScheme.error
+                            color = adaptiveAccentTextColor(MaterialTheme.colorScheme.error, isDark)
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Cancel")
-                }
+                ForgeProgress(
+                    progress = animatedProgress,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    height = 6.dp
+                )
             }
+        },
+        actions = {
+            ForgeButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                style = ForgeButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-    }
+    )
 }

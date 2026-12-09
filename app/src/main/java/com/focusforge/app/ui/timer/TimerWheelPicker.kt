@@ -215,7 +215,7 @@ private fun WheelColumn(
             contentPadding = PaddingValues(vertical = itemHeight),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            items(range.count()) { idx ->
+            items(count = range.count(), key = { it }) { idx ->
                 val value = range.first + idx
                 val isCenter = idx == centeredIndex
                 Box(

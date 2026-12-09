@@ -40,31 +40,28 @@ fun WhyBlockedScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Why was this blocked?") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = "Why was this blocked?",
+                compactTitle = true,
+                onBackClick = onNavigateBack,
+                action = if (uiState.entries.isNotEmpty()) {
+                    {
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "Clear",
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = { viewModel.clearBuffer() }
+                        )
                     }
-                },
-                actions = {
-                    if (uiState.entries.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.clearBuffer() }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Clear buffer")
-                        }
-                    }
-                }
+                } else null
             )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+            ) {
             uiState.statusMessage?.let { msg ->
                 Text(
                     text = msg,
@@ -95,16 +92,12 @@ fun WhyBlockedScreen(
                 ) {
                     items(uiState.entries, key = { it.id }) { entry ->
                         val isBlocked = entry.decision == DnsBufferDecision.BLOCKED
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isBlocked)
-                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                                else
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            )
+                        com.focusforge.app.ui.components.ForgeCard(
+                            level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
+                            accentColor = if (isBlocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                            borderColor = if (isBlocked) MaterialTheme.colorScheme.error.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
+                            Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -124,20 +117,23 @@ fun WhyBlockedScreen(
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
                                     text = "Reason: ${entry.reason} • ${entry.upstreamLatencyMs}ms",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (isBlocked) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    OutlinedButton(onClick = { viewModel.reportFalsePositive(entry) }) {
-                                        Text("Report as false positive")
-                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    com.focusforge.app.ui.components.ForgeActionPill(
+                                        text = "Report as false positive",
+                                        accentColor = MaterialTheme.colorScheme.error,
+                                        onClick = { viewModel.reportFalsePositive(entry) }
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 }

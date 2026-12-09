@@ -70,10 +70,15 @@ import com.focusforge.app.data.model.BlockResponseMode
 import com.focusforge.app.data.model.PolicyTier
 import com.focusforge.app.data.model.UpstreamResolverProvider
 import com.focusforge.app.enforcement.DecisionReason
+import com.focusforge.app.ui.components.ForgeActionPill
+import com.focusforge.app.ui.components.ForgeButton
+import com.focusforge.app.ui.components.ForgeButtonStyle
 import com.focusforge.app.ui.components.ForgeCard
 import com.focusforge.app.ui.components.ForgeGradientCard
 import com.focusforge.app.ui.components.ForgeStatusPill
+import com.focusforge.app.ui.components.ForgeSwitch
 import com.focusforge.app.ui.components.StrictWeakeningGateDialog
+import com.focusforge.app.ui.theme.GlassLevel
 import com.focusforge.app.ui.theme.Emerald700
 import com.focusforge.app.ui.theme.Indigo700
 import com.focusforge.app.ui.theme.Slate850
@@ -160,28 +165,21 @@ fun ProtectionScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text("Web & Adult Shield") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                }
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = "Web & Adult Shield",
+                compactTitle = true,
+                onBackClick = onNavigateBack
             )
-        }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             Spacer(modifier = Modifier.height(4.dp))
             // Master Status Card
             ForgeGradientCard(
@@ -241,9 +239,10 @@ fun ProtectionScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Switch(
+                    ForgeSwitch(
                         checked = uiState.isVpnRunning,
-                        onCheckedChange = { onToggleVpnClick(it) }
+                        onCheckedChange = { onToggleVpnClick(it) },
+                        contentDescription = "Toggle Web and Adult Shield"
                     )
                 }
             }
@@ -251,79 +250,82 @@ fun ProtectionScreen(
             // Fail-open or 5-min pause banner
             val isPaused = uiState.policySnapshot.isPaused()
             if (uiState.isFailOpenPaused || isPaused) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ForgeCard(
+                    level = GlassLevel.SUBTLE,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = if (isPaused) "Protection paused (5 min)" else "Protection paused: network issue",
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                             if (!isPaused && uiState.failOpenReason != null) {
                                 Text(
                                     text = uiState.failOpenReason!!,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        OutlinedButton(onClick = { viewModel.resumeNow() }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Restart")
-                        }
+                        ForgeActionPill(
+                            text = "Restart",
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = { viewModel.resumeNow() }
+                        )
                     }
                 }
             } else if (uiState.isVpnRunning) {
-                OutlinedButton(
+                ForgeButton(
+                    text = "Pause protection for 5 minutes",
                     onClick = { viewModel.pauseFor5Minutes() },
+                    style = ForgeButtonStyle.SECONDARY,
+                    leadingIcon = Icons.Default.Pause,
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pause protection for 5 minutes")
-                }
+                )
             }
 
             // Private DNS strict mode warning
             if (uiState.isPrivateDnsStrict) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ForgeCard(
+                    level = GlassLevel.SUBTLE,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Private DNS strict mode active",
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                             Text(
                                 text = "Custom Private DNS hostname bypasses local VPN filtering. Switch to Automatic or Off.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        OutlinedButton(onClick = {
-                            try {
-                                context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
-                            } catch (_: Exception) {}
-                        }) {
-                            Text("Settings")
-                        }
+                        ForgeActionPill(
+                            text = "Settings",
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                                } catch (_: Exception) {}
+                            }
+                        )
                     }
                 }
             }
@@ -432,10 +434,16 @@ fun ProtectionScreen(
                         )
                     }
                     Button(onClick = onNavigateToPrivateList) {
-                        Text("Open")
+                        Text("Open", maxLines = 1)
                     }
                 }
             }
+
+            // Clear summary of what sites & apps are blocked and how Allowlist helps
+            com.focusforge.app.ui.components.ForgeInfoBanner(
+                text = "Blocked right now: Adult domains, ${uiState.policySnapshot.privateBlockedApps.size} custom distraction app(s), and ${uiState.policySnapshot.privateBlockedDomainHashes.size} custom site(s). Need a blocked app or site for work? Tap Custom Block & Allowlist above to add it as an Allowlist exception.",
+                icon = Icons.Default.Shield
+            )
 
             // What KoorVaal Blocks
             Text("What Should KoorVaal Block?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
@@ -553,6 +561,7 @@ fun ProtectionScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 }

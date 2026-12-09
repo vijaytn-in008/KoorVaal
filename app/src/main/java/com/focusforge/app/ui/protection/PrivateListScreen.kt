@@ -237,72 +237,72 @@ fun PrivateListScreen(
         )
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                windowInsets = WindowInsets(0, 0, 0, 0),
-                title = { Text(screenTitle) },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        viewModel.hideRevealedOnly()
-                        onNavigateBack()
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+    val spacing = com.focusforge.app.ui.theme.LocalSanctuarySpacing.current
+    com.focusforge.app.ui.components.SanctuaryAmbientBackground {
+        Column(modifier = Modifier.fillMaxSize()) {
+            com.focusforge.app.ui.components.ForgeTopBar(
+                title = screenTitle,
+                compactTitle = true,
+                onBackClick = {
+                    viewModel.hideRevealedOnly()
+                    onNavigateBack()
                 }
             )
-        }
-    ) { padding ->
-        if (!uiState.isAuthenticated) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.height(48.dp))
-                Spacer(modifier = Modifier.height(12.dp))
-                Text("Authentication required", style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(12.dp))
-                Button(onClick = { promptAuth() }) { Text("Unlock") }
+            if (!uiState.isAuthenticated) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.height(48.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Authentication required", style = MaterialTheme.typography.titleMedium)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    com.focusforge.app.ui.components.ForgeButton(
+                        text = "Unlock",
+                        onClick = { promptAuth() },
+                        modifier = Modifier.width(180.dp)
+                    )
+                }
+                return@Column
             }
-            return@Scaffold
-        }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = spacing.screenPaddingHorizontal)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
             Spacer(modifier = Modifier.height(4.dp))
             // Pending weakening countdown (never displays rule name!)
             uiState.pendingPrivateChange?.let { pending ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                com.focusforge.app.ui.components.ForgeCard(
+                    level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
+                    accentColor = MaterialTheme.colorScheme.error,
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "1 private rule pending change",
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.error
                             )
                             Text(
                                 text = "Applying in ${pending.remainingSeconds}s",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        OutlinedButton(onClick = { viewModel.cancelPendingPrivateChange() }) {
-                            Text("Cancel")
-                        }
+                        com.focusforge.app.ui.components.ForgeActionPill(
+                            text = "Cancel",
+                            accentColor = MaterialTheme.colorScheme.error,
+                            onClick = { viewModel.cancelPendingPrivateChange() }
+                        )
                     }
                 }
             }
@@ -357,7 +357,7 @@ fun PrivateListScreen(
 
             // Domain Rules List or Hash-only count
             if (uiState.isHashOnlyMode) {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                com.focusforge.app.ui.components.ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = "${uiState.totalDomainCount} private domain rule(s)",
@@ -380,7 +380,7 @@ fun PrivateListScreen(
                 uiState.maskedDomains.forEach { item ->
                     val key = "d_${item.hash}"
                     val isRevealed = uiState.revealedItemKey == key
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    com.focusforge.app.ui.components.ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -415,15 +415,16 @@ fun PrivateListScreen(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                OutlinedButton(onClick = { showAppPicker = true }) {
-                    Text("Add App")
-                }
+                com.focusforge.app.ui.components.ForgeActionPill(
+                    text = "+ Add App",
+                    onClick = { showAppPicker = true }
+                )
             }
             if (!uiState.isHashOnlyMode) {
                 uiState.maskedApps.forEach { item ->
                     val key = "a_${item.packageName}"
                     val isRevealed = uiState.revealedItemKey == key
-                    Card(modifier = Modifier.fillMaxWidth()) {
+                    com.focusforge.app.ui.components.ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -484,12 +485,7 @@ fun PrivateListScreen(
                         } else {
                             item.maskedName
                         }
-                        Card(
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            )
-                        ) {
+                        com.focusforge.app.ui.components.ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -543,6 +539,7 @@ fun PrivateListScreen(
             )
 
             Spacer(modifier = Modifier.height(24.dp))
+            }
         }
     }
 }
@@ -608,19 +605,16 @@ private fun ToggleSettingCard(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-    ) {
+    com.focusforge.app.ui.components.ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            com.focusforge.app.ui.components.ForgeSwitch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }

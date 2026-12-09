@@ -1,0 +1,337 @@
+package com.focusforge.app.scheduling
+
+import com.focusforge.app.data.local.entity.ActivityEntity
+import com.focusforge.app.data.local.entity.ActivityGoalType
+import com.focusforge.app.data.local.entity.ActivityLogEntity
+import com.focusforge.app.data.local.entity.SessionEntity
+import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskStatus
+import com.focusforge.app.data.local.entity.TimeBlockEntity
+import com.focusforge.app.data.model.SessionType
+import com.focusforge.app.data.repository.DailyNoteEntry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class DayTimelineAggregatorTest {
+
+    private val tz: TimeZone = TimeZone.getTimeZone("UTC")
+
+    private fun epochFor(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long {
+        return Calendar.getInstance(tz).apply {
+            set(year, month - 1, day, hour, minute, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    @Test
+    fun `chronological ordering places sleep now blocks sessions and notes in sequence`() {
+        val todayKey = "2026-12-06"
+        val nowMs = epochFor(2026, 12, 6, 10, 30) // 10:30 UTC (Sunday, ISO 7)
+        val createdPast = epochFor(2026, 12, 1, 8, 0)
+
+        val blocks = listOf(
+            TimeBlockEntity(
+                id = 1,
+                name = "Sleep",
+                blockType = BlockType.SLEEP.name,
+                daysOfWeek = "6,7",
+                startMinuteOfDay = 23 * 60,
+                endMinuteOfDay = 6 * 60 + 30,
+                createdAt = createdPast
+            ),
+            TimeBlockEntity(
+                id = 2,
+                name = "Morning Deep Focus",
+                blockType = BlockType.DEEP_WORK.name,
+                daysOfWeek = "7",
+                startMinuteOfDay = 9 * 60,
+                endMinuteOfDay = 11 * 60,
+                createdAt = createdPast
+            ),
+            TimeBlockEntity(
+                id = 3,
+                name = "Afternoon Review",
+                blockType = BlockType.SHALLOW_WORK.name,
+                daysOfWeek = "7",
+                startMinuteOfDay = 14 * 60,
+                endMinuteOfDay = 15 * 60,
+                createdAt = createdPast
+            )
+        )
+        val sessions = listOf(
+            SessionEntity(
+                id = 11,
+                subject = "Compilers",
+                topic = "Lexer",
+                startTime = epochFor(2026, 12, 6, 9, 15),
+                durationMin = 45,
+                focusRating = 5,
+                type = SessionType.DEEP
+            )
+        )
+        val notes = listOf(
+            DailyNoteEntry(
+                id = "n1",
+                dateKey = todayKey,
+                topic = "Win",
+                text = "Finished parser",
+                createdAt = epochFor(2026, 12, 6, 11, 5)
+            )
+        )
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = blocks,
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = sessions,
+            allTasks = emptyList(),
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = notes,
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = setOf(2L),
+            isWholeDaySkipped = false,
+            streakDays = 4,
+            timeZone = tz
+        )
+
+        val items = snap.timelineItems
+        assertTrue(items[0] is DayTimelineItem.SleepBand)
+        assertTrue(items[1] is DayTimelineItem.TimeBlockItem)
+        assertTrue((items[1] as DayTimelineItem.TimeBlockItem).isNow)
+        assertTrue((items[1] as DayTimelineItem.TimeBlockItem).isExplicitlyStarted)
+        assertTrue(items[2] is DayTimelineItem.SessionItem)
+        assertTrue(items[3] is DayTimelineItem.NowMarker)
+        assertTrue(items[4] is DayTimelineItem.NoteMarker)
+        assertTrue(items[5] is DayTimelineItem.TimeBlockItem)
+        assertTrue((items[5] as DayTimelineItem.TimeBlockItem).isNext)
+        assertEquals(45, snap.summary.focusMinutes)
+        assertEquals(4, snap.summary.streakDays)
+        assertEquals(180, snap.summary.plannedBlockMinutes)
+    }
+
+    @Test
+    fun `skipped block excludes planned minutes and past day is read-only without NowMarker`() {
+        val todayKey = "2026-12-06"
+        val pastKey = "2026-12-05"
+        val nowMs = epochFor(2026, 12, 6, 10, 0)
+        val createdPast = epochFor(2026, 12, 1, 8, 0)
+
+        val blocks = listOf(
+            TimeBlockEntity(
+                id = 10,
+                name = "Skipped Block",
+                blockType = BlockType.DEEP_WORK.name,
+                daysOfWeek = "6",
+                startMinuteOfDay = 9 * 60,
+                endMinuteOfDay = 10 * 60,
+                createdAt = createdPast
+            ),
+            TimeBlockEntity(
+                id = 11,
+                name = "Active Study",
+                blockType = BlockType.DEEP_WORK.name,
+                daysOfWeek = "6",
+                startMinuteOfDay = 11 * 60,
+                endMinuteOfDay = 12 * 60,
+                createdAt = createdPast
+            )
+        )
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = pastKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = blocks,
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = emptyList(),
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = mapOf(10L to "Rescheduled to later"),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 2,
+            timeZone = tz
+        )
+
+        assertTrue(snap.summary.isReadOnlyPastDay)
+        assertFalse(snap.summary.isToday)
+        assertTrue(snap.timelineItems.none { it is DayTimelineItem.NowMarker })
+        assertEquals(60, snap.summary.plannedBlockMinutes)
+        val skippedItem = snap.timelineItems.filterIsInstance<DayTimelineItem.TimeBlockItem>().first { it.segment.block.id == 10L }
+        assertTrue(skippedItem.isSkipped)
+        assertEquals("Rescheduled to later", skippedItem.skipReason)
+    }
+
+    @Test
+    fun `anytime lane excludes AVOID_ZERO activities and respects filters`() {
+        val todayKey = "2026-12-06"
+        val nowMs = epochFor(2026, 12, 6, 10, 0)
+        val activities = listOf(
+            ActivityEntity(id = 1, name = "Reading", goalType = ActivityGoalType.TIMES_PER_WEEK.name, goalValue = 5),
+            ActivityEntity(id = 2, name = "Secret Vault Habit", goalType = ActivityGoalType.AVOID_ZERO.name, goalValue = 0)
+        )
+        val logs = listOf(
+            ActivityLogEntity(id = 1, activityId = 1, date = todayKey),
+            ActivityLogEntity(id = 2, activityId = 1, date = todayKey)
+        )
+        val tasks = listOf(
+            TaskEntity(id = 100, title = "Unscheduled Inbox", dueDate = null, status = TaskStatus.OPEN.name),
+            TaskEntity(id = 101, title = "Scheduled Task", dueDate = todayKey, scheduledBlockId = 5L, status = TaskStatus.OPEN.name)
+        )
+
+        val allSnap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = tasks,
+            activeActivities = activities,
+            allActivityLogs = logs,
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 1,
+            activeFilter = TimelineFilter.ALL,
+            timeZone = tz
+        )
+
+        assertEquals(1, allSnap.anytimeActivities.size)
+        assertEquals("Reading", allSnap.anytimeActivities.first().activity.name)
+        assertEquals(2, allSnap.anytimeActivities.first().progress)
+        assertEquals(1, allSnap.anytimeTasks.size)
+        assertEquals("Unscheduled Inbox", allSnap.anytimeTasks.first().task.title)
+
+        val notesOnlySnap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = tasks,
+            activeActivities = activities,
+            allActivityLogs = logs,
+            notesOnDate = listOf(DailyNoteEntry(id = "n1", dateKey = todayKey, text = "Test", createdAt = nowMs)),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 1,
+            activeFilter = TimelineFilter.NOTES,
+            timeZone = tz
+        )
+
+        assertTrue(notesOnlySnap.anytimeTasks.isEmpty())
+        assertTrue(notesOnlySnap.anytimeActivities.isEmpty())
+        assertEquals(1, notesOnlySnap.timelineItems.size)
+        assertTrue(notesOnlySnap.timelineItems.first() is DayTimelineItem.NoteMarker)
+    }
+
+    @Test
+    fun `bad activity tracks slips separately from resisted logs`() {
+        val today = "2026-12-06"
+        val yesterday = "2026-12-05"
+        val badHabit = ActivityEntity(
+            id = 42L,
+            name = "Impulse Scroll",
+            goalType = ActivityGoalType.AVOID_ZERO.name,
+            goalValue = 0
+        )
+        val logs = listOf(
+            ActivityLogEntity(
+                id = 1L,
+                activityId = 42L,
+                date = today,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.RESISTED.name
+            ),
+            ActivityLogEntity(
+                id = 2L,
+                activityId = 42L,
+                date = today,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.RESISTED.name
+            ),
+            ActivityLogEntity(
+                id = 3L,
+                activityId = 42L,
+                date = today,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.QUICK_TAP.name
+            ),
+            ActivityLogEntity(
+                id = 4L,
+                activityId = 42L,
+                date = yesterday,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.QUICK_TAP.name
+            ),
+            ActivityLogEntity(
+                id = 5L,
+                activityId = 42L,
+                date = yesterday,
+                source = com.focusforge.app.data.local.entity.ActivityLogSource.RESISTED.name
+            )
+        )
+
+        assertEquals(1, ActivityProgressCalculator.computeWeeklyProgress(badHabit, logs, today, today))
+        assertEquals(2, ActivityProgressCalculator.computeResistedCount(badHabit, logs, today, today))
+        assertEquals(2, ActivityProgressCalculator.computeTotalSlips(badHabit, logs))
+        assertEquals(3, ActivityProgressCalculator.computeTotalResisted(badHabit, logs))
+    }
+
+    @Test
+    fun `anytime activity chip tracks todayProgress separately from weekly period progress`() {
+        val todayKey = "2026-12-06"
+        val earlierInWeek = "2026-12-03"
+        val nowMs = epochFor(2026, 12, 6, 15, 0)
+        val activities = listOf(
+            ActivityEntity(id = 7L, name = "Deep Reading", goalType = ActivityGoalType.MINUTES_PER_WEEK.name, goalValue = 120)
+        )
+        val logs = listOf(
+            ActivityLogEntity(id = 1L, activityId = 7L, date = earlierInWeek, minutes = 45),
+            ActivityLogEntity(id = 2L, activityId = 7L, date = todayKey, minutes = 30)
+        )
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = emptyList(),
+            activeActivities = activities,
+            allActivityLogs = logs,
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 1,
+            timeZone = tz
+        )
+
+        assertEquals(1, snap.anytimeActivities.size)
+        val chip = snap.anytimeActivities.first()
+        assertEquals(75, chip.progress)
+        assertEquals(30, chip.todayProgress)
+        assertFalse(chip.isGoalMet)
+    }
+}

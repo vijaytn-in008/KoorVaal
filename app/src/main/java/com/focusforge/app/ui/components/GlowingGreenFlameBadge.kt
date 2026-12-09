@@ -10,9 +10,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -20,8 +23,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.focusforge.app.ui.theme.LocalQuietMode
+import com.focusforge.app.ui.theme.LocalResolvedEffects
+import com.focusforge.app.ui.theme.ResolvedEffects
 import com.focusforge.app.util.StreakMilestoneHelper
 
 /**
@@ -36,221 +45,234 @@ import com.focusforge.app.util.StreakMilestoneHelper
 fun GlowingGreenFlameBadge(
     days: Int,
     size: Dp = 64.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animate: Boolean = false
 ) {
     val milestone = StreakMilestoneHelper.resolve(days)
-    val transition = rememberInfiniteTransition(label = "greenFlamePulse")
-    val pulse by transition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.10f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "flameGlowScale"
-    )
+    val resolvedEffects = LocalResolvedEffects.current
+    val quietMode = LocalQuietMode.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    val shouldAnimate = animate &&
+        resolvedEffects == ResolvedEffects.FULL &&
+        !quietMode &&
+        days > 0 &&
+        lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+
+    val pulse = if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "greenFlamePulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.88f,
+            targetValue = 1.10f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "flameGlowScale"
+        )
+        animated
+    } else {
+        1f
+    }
 
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier.size(size)
     ) {
-        Canvas(modifier = Modifier.size(size)) {
-            val w = this.size.width
-            val h = this.size.height
-            val cx = w / 2f
-            val cy = h / 2f
+        key(days, milestone) {
+            Box(
+                modifier = Modifier
+                    .size(size)
+                    .drawWithCache {
+                        val w = this.size.width
+                        val h = this.size.height
+                        val cx = w / 2f
+                        val cy = h / 2f
+                        val glowCenter = Offset(cx, cy * 1.04f)
+                        val baseGlowRadius = w * 0.52f
+                        val glowBrush = if (days > 0) {
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    milestone.accentColor.copy(alpha = 0.48f),
+                                    milestone.secondaryColor.copy(alpha = 0.18f),
+                                    Color.Transparent
+                                ),
+                                center = glowCenter,
+                                radius = baseGlowRadius
+                            )
+                        } else null
 
-            // Ambient emerald radial glow
-            if (days > 0) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            milestone.accentColor.copy(alpha = 0.48f),
-                            milestone.secondaryColor.copy(alpha = 0.18f),
-                            Color.Transparent
-                        ),
-                        center = Offset(cx, cy * 1.04f),
-                        radius = (w * 0.52f) * pulse
-                    ),
-                    radius = (w * 0.52f) * pulse,
-                    center = Offset(cx, cy * 1.04f)
-                )
-            }
+                        val diamondPath = if (days in 30..99) {
+                            Path().apply {
+                                moveTo(cx, h * 0.08f)
+                                lineTo(w * 0.90f, cy)
+                                lineTo(cx, h * 0.92f)
+                                lineTo(w * 0.10f, cy)
+                                close()
+                            }
+                        } else null
+                        val diamondStroke = if (diamondPath != null) {
+                            Stroke(width = w * 0.035f, join = StrokeJoin.Round)
+                        } else null
 
-            // Tier 30–99d: Diamond crest frame behind flame
-            if (days in 30..99) {
-                val diamond = Path().apply {
-                    moveTo(cx, h * 0.08f)
-                    lineTo(w * 0.90f, cy)
-                    lineTo(cx, h * 0.92f)
-                    lineTo(w * 0.10f, cy)
-                    close()
-                }
-                drawPath(
-                    path = diamond,
-                    color = milestone.secondaryColor.copy(alpha = 0.55f),
-                    style = Stroke(width = w * 0.035f, join = StrokeJoin.Round)
-                )
-            }
+                        val crownPath = if (days in 100..364) {
+                            Path().apply {
+                                moveTo(w * 0.30f, h * 0.22f)
+                                lineTo(w * 0.35f, h * 0.08f)
+                                lineTo(w * 0.44f, h * 0.16f)
+                                lineTo(cx, h * 0.04f)
+                                lineTo(w * 0.56f, h * 0.16f)
+                                lineTo(w * 0.65f, h * 0.08f)
+                                lineTo(w * 0.70f, h * 0.22f)
+                                close()
+                            }
+                        } else null
+                        val crownBrush = if (crownPath != null) {
+                            Brush.verticalGradient(listOf(Color(0xFFA3E635), Color(0xFF10B981)))
+                        } else null
 
-            // Tier 100–364d (Level 4): Century Crown — single halo + 3-point crown
-            if (days in 100..364) {
-                drawCircle(
-                    color = Color(0xFFA3E635).copy(alpha = 0.55f),
-                    radius = w * 0.44f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = w * 0.03f)
-                )
-                val crown = Path().apply {
-                    moveTo(w * 0.30f, h * 0.22f)
-                    lineTo(w * 0.35f, h * 0.08f)
-                    lineTo(w * 0.44f, h * 0.16f)
-                    lineTo(cx, h * 0.04f)
-                    lineTo(w * 0.56f, h * 0.16f)
-                    lineTo(w * 0.65f, h * 0.08f)
-                    lineTo(w * 0.70f, h * 0.22f)
-                    close()
-                }
-                drawPath(
-                    path = crown,
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xFFA3E635), Color(0xFF10B981))
-                    )
-                )
-            }
+                        val vanguardStar = if (days >= 365) {
+                            Path().apply {
+                                val outerR = w * 0.47f
+                                val innerR = w * 0.34f
+                                for (i in 0 until 16) {
+                                    val angle = Math.toRadians((i * 22.5 - 90))
+                                    val r = if (i % 2 == 0) outerR else innerR
+                                    val x = cx + (r * kotlin.math.cos(angle)).toFloat()
+                                    val y = cy + (r * kotlin.math.sin(angle)).toFloat()
+                                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                                }
+                                close()
+                            }
+                        } else null
+                        val sovereignCrown = if (days >= 365) {
+                            Path().apply {
+                                moveTo(w * 0.26f, h * 0.23f)
+                                lineTo(w * 0.28f, h * 0.09f)
+                                lineTo(w * 0.37f, h * 0.16f)
+                                lineTo(w * 0.43f, h * 0.05f)
+                                lineTo(cx, h * 0.14f)
+                                lineTo(w * 0.57f, h * 0.05f)
+                                lineTo(w * 0.63f, h * 0.16f)
+                                lineTo(w * 0.72f, h * 0.09f)
+                                lineTo(w * 0.74f, h * 0.23f)
+                                close()
+                            }
+                        } else null
+                        val sovereignBrush = if (sovereignCrown != null) {
+                            Brush.verticalGradient(listOf(Color(0xFFFDE047), Color(0xFFF59E0B)))
+                        } else null
 
-            // Tier 365+d (Level 5): Eternal Vanguard — double orbital rings + 8-point starburst + 5-point royal crown
-            if (days >= 365) {
-                val vanguardStar = Path().apply {
-                    val outerR = w * 0.47f
-                    val innerR = w * 0.34f
-                    for (i in 0 until 16) {
-                        val angle = Math.toRadians((i * 22.5 - 90))
-                        val r = if (i % 2 == 0) outerR else innerR
-                        val x = cx + (r * kotlin.math.cos(angle)).toFloat()
-                        val y = cy + (r * kotlin.math.sin(angle)).toFloat()
-                        if (i == 0) moveTo(x, y) else lineTo(x, y)
-                    }
-                    close()
-                }
-                drawPath(
-                    path = vanguardStar,
-                    color = Color(0xFFFACC15).copy(alpha = 0.28f),
-                    style = Stroke(width = w * 0.024f, join = StrokeJoin.Round)
-                )
-                drawCircle(
-                    color = Color(0xFFFACC15).copy(alpha = 0.72f),
-                    radius = w * 0.42f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = w * 0.032f)
-                )
-                drawCircle(
-                    color = Color(0xFF34D399).copy(alpha = 0.55f),
-                    radius = w * 0.36f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = w * 0.02f)
-                )
-                val sovereignCrown = Path().apply {
-                    moveTo(w * 0.26f, h * 0.23f)
-                    lineTo(w * 0.28f, h * 0.09f)
-                    lineTo(w * 0.37f, h * 0.16f)
-                    lineTo(w * 0.43f, h * 0.05f)
-                    lineTo(cx, h * 0.14f)
-                    lineTo(w * 0.57f, h * 0.05f)
-                    lineTo(w * 0.63f, h * 0.16f)
-                    lineTo(w * 0.72f, h * 0.09f)
-                    lineTo(w * 0.74f, h * 0.23f)
-                    close()
-                }
-                drawPath(
-                    path = sovereignCrown,
-                    brush = Brush.verticalGradient(
-                        listOf(Color(0xFFFDE047), Color(0xFFF59E0B))
-                    )
-                )
-            }
-
-            // Main outer flame path
-            val topY = if (days >= 100) h * 0.24f else h * 0.14f
-            val botY = h * 0.86f
-            val outerFlame = Path().apply {
-                moveTo(cx, topY)
-                cubicTo(
-                    w * 0.74f, h * 0.34f,
-                    w * 0.80f, h * 0.64f,
-                    cx, botY
-                )
-                cubicTo(
-                    w * 0.20f, h * 0.64f,
-                    w * 0.26f, h * 0.34f,
-                    cx, topY
-                )
-                close()
-            }
-
-            if (days == 0) {
-                drawPath(
-                    path = outerFlame,
-                    color = milestone.accentColor.copy(alpha = 0.45f),
-                    style = Stroke(width = w * 0.045f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-            } else {
-                drawPath(
-                    path = outerFlame,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            milestone.secondaryColor,
-                            milestone.accentColor,
-                            Color(0xFF047857)
+                        val topY = if (days >= 100) h * 0.24f else h * 0.14f
+                        val botY = h * 0.86f
+                        val outerFlame = Path().apply {
+                            moveTo(cx, topY)
+                            cubicTo(w * 0.74f, h * 0.34f, w * 0.80f, h * 0.64f, cx, botY)
+                            cubicTo(w * 0.20f, h * 0.64f, w * 0.26f, h * 0.34f, cx, topY)
+                            close()
+                        }
+                        val outerBrush = Brush.verticalGradient(
+                            colors = listOf(milestone.secondaryColor, milestone.accentColor, Color(0xFF047857))
                         )
-                    )
-                )
+                        val twinTongue = if (days in 7..29) {
+                            Path().apply {
+                                moveTo(w * 0.66f, h * 0.24f)
+                                cubicTo(w * 0.82f, h * 0.44f, w * 0.78f, h * 0.70f, cx, botY * 0.96f)
+                                cubicTo(w * 0.60f, h * 0.66f, w * 0.58f, h * 0.42f, w * 0.66f, h * 0.24f)
+                                close()
+                            }
+                        } else null
+                        val innerFlame = if (days > 0) {
+                            Path().apply {
+                                moveTo(cx, topY + (botY - topY) * 0.32f)
+                                cubicTo(w * 0.62f, h * 0.50f, w * 0.64f, h * 0.72f, cx, botY * 0.94f)
+                                cubicTo(w * 0.36f, h * 0.72f, w * 0.38f, h * 0.50f, cx, topY + (botY - topY) * 0.32f)
+                                close()
+                            }
+                        } else null
+                        val innerBrush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFECFDF5), Color(0xFF6EE7B7))
+                        )
+                        val unlitStroke = Stroke(width = w * 0.045f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val starStroke = Stroke(width = w * 0.024f, join = StrokeJoin.Round)
+                        val orbitStrokeOuter = Stroke(width = w * 0.032f)
+                        val orbitStrokeInner = Stroke(width = w * 0.02f)
+                        val centuryHaloStroke = Stroke(width = w * 0.03f)
 
-                // Tier 7–29d: Twin secondary flame tongue
-                if (days in 7..29) {
-                    val twinTongue = Path().apply {
-                        moveTo(w * 0.66f, h * 0.24f)
-                        cubicTo(w * 0.82f, h * 0.44f, w * 0.78f, h * 0.70f, cx, botY * 0.96f)
-                        cubicTo(w * 0.60f, h * 0.66f, w * 0.58f, h * 0.42f, w * 0.66f, h * 0.24f)
-                        close()
+                        onDrawBehind {
+                            if (glowBrush != null) {
+                                withTransform({ scale(pulse, pulse, pivot = glowCenter) }) {
+                                    drawCircle(
+                                        brush = glowBrush,
+                                        radius = baseGlowRadius,
+                                        center = glowCenter
+                                    )
+                                }
+                            }
+                            if (diamondPath != null && diamondStroke != null) {
+                                drawPath(
+                                    path = diamondPath,
+                                    color = milestone.secondaryColor.copy(alpha = 0.55f),
+                                    style = diamondStroke
+                                )
+                            }
+                            if (crownPath != null && crownBrush != null) {
+                                drawCircle(
+                                    color = Color(0xFFA3E635).copy(alpha = 0.55f),
+                                    radius = w * 0.44f,
+                                    center = Offset(cx, cy),
+                                    style = centuryHaloStroke
+                                )
+                                drawPath(path = crownPath, brush = crownBrush)
+                            }
+                            if (vanguardStar != null && sovereignCrown != null && sovereignBrush != null) {
+                                drawPath(
+                                    path = vanguardStar,
+                                    color = Color(0xFFFACC15).copy(alpha = 0.28f),
+                                    style = starStroke
+                                )
+                                drawCircle(
+                                    color = Color(0xFFFACC15).copy(alpha = 0.72f),
+                                    radius = w * 0.42f,
+                                    center = Offset(cx, cy),
+                                    style = orbitStrokeOuter
+                                )
+                                drawCircle(
+                                    color = Color(0xFF34D399).copy(alpha = 0.55f),
+                                    radius = w * 0.36f,
+                                    center = Offset(cx, cy),
+                                    style = orbitStrokeInner
+                                )
+                                drawPath(path = sovereignCrown, brush = sovereignBrush)
+                            }
+
+                            if (days == 0) {
+                                drawPath(
+                                    path = outerFlame,
+                                    color = milestone.accentColor.copy(alpha = 0.45f),
+                                    style = unlitStroke
+                                )
+                            } else {
+                                drawPath(path = outerFlame, brush = outerBrush)
+                                if (twinTongue != null) {
+                                    drawPath(
+                                        path = twinTongue,
+                                        color = Color(0xFF6EE7B7).copy(alpha = 0.65f)
+                                    )
+                                }
+                                if (innerFlame != null) {
+                                    drawPath(path = innerFlame, brush = innerBrush)
+                                }
+                                if (days in 1..6) {
+                                    drawCircle(
+                                        color = Color(0xFFA7F3D0),
+                                        radius = w * 0.055f,
+                                        center = Offset(w * 0.76f, h * 0.26f)
+                                    )
+                                }
+                            }
+                        }
                     }
-                    drawPath(
-                        path = twinTongue,
-                        color = Color(0xFF6EE7B7).copy(alpha = 0.65f)
-                    )
-                }
-
-                // Inner luminous mint-white core
-                val innerFlame = Path().apply {
-                    moveTo(cx, topY + (botY - topY) * 0.32f)
-                    cubicTo(
-                        w * 0.62f, h * 0.50f,
-                        w * 0.64f, h * 0.72f,
-                        cx, botY * 0.94f
-                    )
-                    cubicTo(
-                        w * 0.36f, h * 0.72f,
-                        w * 0.38f, h * 0.50f,
-                        cx, topY + (botY - topY) * 0.32f
-                    )
-                    close()
-                }
-                drawPath(
-                    path = innerFlame,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(Color(0xFFECFDF5), Color(0xFF6EE7B7))
-                    )
-                )
-
-                // Tier 1–6d: Spark dot
-                if (days in 1..6) {
-                    drawCircle(
-                        color = Color(0xFFA7F3D0),
-                        radius = w * 0.055f,
-                        center = Offset(w * 0.76f, h * 0.26f)
-                    )
-                }
-            }
+            )
         }
     }
 }

@@ -1,8 +1,13 @@
 package com.focusforge.app.ui.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
@@ -24,6 +29,8 @@ import com.focusforge.app.ui.protection.ProtectionScreen
 import com.focusforge.app.ui.protection.ProtectionViewModel
 import com.focusforge.app.ui.protection.WhyBlockedScreen
 import com.focusforge.app.ui.protection.WhyBlockedViewModel
+import com.focusforge.app.ui.theme.LocalResolvedEffects
+import com.focusforge.app.ui.theme.ResolvedEffects
 import com.focusforge.app.ui.timer.TimerScreen
 
 @Composable
@@ -31,14 +38,39 @@ fun NavGraph(
     navController: NavHostController,
     modifier: Modifier = Modifier
 ) {
+    val resolvedEffects = LocalResolvedEffects.current
+    val reduceMotion = resolvedEffects == ResolvedEffects.OFF
+
     NavHost(
         navController = navController,
         startDestination = Screen.Home.route,
         modifier = modifier,
-        enterTransition = { fadeIn(tween(200)) },
-        exitTransition = { fadeOut(tween(150)) },
-        popEnterTransition = { fadeIn(tween(200)) },
-        popExitTransition = { fadeOut(tween(150)) }
+        enterTransition = {
+            if (reduceMotion) {
+                EnterTransition.None
+            } else {
+                fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.985f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        },
+        exitTransition = {
+            if (reduceMotion) ExitTransition.None else fadeOut(tween(150))
+        },
+        popEnterTransition = {
+            if (reduceMotion) {
+                EnterTransition.None
+            } else {
+                fadeIn(tween(200)) + scaleIn(
+                    initialScale = 0.985f,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                )
+            }
+        },
+        popExitTransition = {
+            if (reduceMotion) ExitTransition.None else fadeOut(tween(150))
+        }
     ) {
         composable(Screen.Home.route) {
             HomeScreen(
@@ -97,16 +129,24 @@ fun NavGraph(
 
         composable(
             route = Screen.Permissions.route,
-            enterTransition = { slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200)) },
-            popExitTransition = { slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)) }
+            enterTransition = {
+                if (reduceMotion) EnterTransition.None else slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(200))
+            },
+            popExitTransition = {
+                if (reduceMotion) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(150))
+            }
         ) {
             PermissionsScreen(onNavigateBack = { navController.popBackStack() })
         }
 
         composable(
             route = Screen.Protection.route,
-            enterTransition = { slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200)) },
-            popExitTransition = { slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)) }
+            enterTransition = {
+                if (reduceMotion) EnterTransition.None else slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(200))
+            },
+            popExitTransition = {
+                if (reduceMotion) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(150))
+            }
         ) {
             val protectionViewModel: ProtectionViewModel = hiltViewModel()
             ProtectionScreen(
@@ -119,8 +159,12 @@ fun NavGraph(
 
         composable(
             route = Screen.PrivateList.route,
-            enterTransition = { slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200)) },
-            popExitTransition = { slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)) }
+            enterTransition = {
+                if (reduceMotion) EnterTransition.None else slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(200))
+            },
+            popExitTransition = {
+                if (reduceMotion) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(150))
+            }
         ) {
             val privateListViewModel: PrivateListViewModel = hiltViewModel()
             PrivateListScreen(
@@ -131,8 +175,12 @@ fun NavGraph(
 
         composable(
             route = Screen.WhyBlocked.route,
-            enterTransition = { slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200)) },
-            popExitTransition = { slideOutHorizontally(tween(200)) { it / 3 } + fadeOut(tween(150)) }
+            enterTransition = {
+                if (reduceMotion) EnterTransition.None else slideInHorizontally(tween(220)) { it / 4 } + fadeIn(tween(200))
+            },
+            popExitTransition = {
+                if (reduceMotion) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(tween(150))
+            }
         ) {
             val whyBlockedViewModel: WhyBlockedViewModel = hiltViewModel()
             WhyBlockedScreen(

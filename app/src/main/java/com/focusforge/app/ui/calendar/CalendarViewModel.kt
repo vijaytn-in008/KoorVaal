@@ -64,6 +64,7 @@ enum class CreateItemKind(val label: String) {
 }
 
 enum class CalendarViewMode {
+    TIMELINE,
     WEEKLY,
     DAY_DETAIL,
     MONTHLY
@@ -72,10 +73,14 @@ enum class CalendarViewMode {
 data class ActivityProgressItem(
     val activity: ActivityEntity,
     val weeklyProgress: Int,
+    val todayProgress: Int = 0,
     val weekStart: String,
     val showNextGoalCard: Boolean,
     val yesterdayProgress: Int? = null,
-    val yesterdayGoalMet: Boolean? = null
+    val yesterdayGoalMet: Boolean? = null,
+    val resistedCount: Int = 0,
+    val totalSlips: Int = 0,
+    val totalResisted: Int = 0
 )
 
 data class TaskDraftState(
@@ -167,12 +172,13 @@ data class CalendarUiState(
     val allTasks: List<TaskEntity> = emptyList(),
     val activityItems: List<ActivityProgressItem> = emptyList(),
     val activeBlock: ResolvedBlock? = null,
-    val viewMode: CalendarViewMode = CalendarViewMode.WEEKLY,
+    val viewMode: CalendarViewMode = CalendarViewMode.TIMELINE,
     val selectedDayIso: Int = 1,
     val todayIso: Int = 1,
     val currentMinuteOfDay: Int = 9 * 60,
     val is24HourDevice: Boolean = false,
     val isEditorOpen: Boolean = false,
+    val openedFromQuickAdd: Boolean = false,
     val createKind: CreateItemKind = CreateItemKind.EVENT,
     val editor: BlockEditorState = BlockEditorState(),
     val taskDraft: TaskDraftState = TaskDraftState(),
@@ -278,13 +284,26 @@ class CalendarViewModel @Inject constructor(
                         val g = activity.goalValue ?: 0
                         g > 0 && yProg >= g
                     } else null
+                    val isBadHabit = activity.goalType == ActivityGoalType.AVOID_ZERO.name
+                    val todayKey = ActivityProgressCalculator.dateKey(now)
+                    val todayProg = ActivityProgressCalculator.computeWeeklyProgress(activity, logs, todayKey, todayKey)
                     ActivityProgressItem(
                         activity = activity,
                         weeklyProgress = progress,
+                        todayProgress = todayProg,
                         weekStart = weekStart,
                         showNextGoalCard = ActivityProgressCalculator.isNextGoalDue(activity, progress, hist),
                         yesterdayProgress = yProg,
-                        yesterdayGoalMet = yMet
+                        yesterdayGoalMet = yMet,
+                        resistedCount = if (isBadHabit) {
+                            ActivityProgressCalculator.computeResistedCount(activity, logs, pStart, pEnd)
+                        } else 0,
+                        totalSlips = if (isBadHabit) {
+                            ActivityProgressCalculator.computeTotalSlips(activity, logs)
+                        } else 0,
+                        totalResisted = if (isBadHabit) {
+                            ActivityProgressCalculator.computeTotalResisted(activity, logs)
+                        } else 0
                     )
                 }
             }.collect { items ->
@@ -385,20 +404,29 @@ class CalendarViewModel @Inject constructor(
     fun openCreateFlow(
         initialKind: CreateItemKind = _uiState.value.createKind,
         initialDayIso: Int = _uiState.value.selectedDayIso,
-        initialStartMinute: Int = 9 * 60
+        initialStartMinute: Int = 9 * 60,
+        initialTitle: String = "",
+        fromQuickAdd: Boolean = false
     ) {
+        val cleanTitle = initialTitle.trim()
         val clampedStart = initialStartMinute.coerceIn(0, 23 * 60 + 59)
         val clampedEnd = (clampedStart + 60) % 1440
         _uiState.value = _uiState.value.copy(
             isEditorOpen = true,
+            openedFromQuickAdd = fromQuickAdd,
             createKind = initialKind,
             editor = BlockEditorState(
+                name = if (initialKind == CreateItemKind.EVENT) cleanTitle else "",
                 selectedDays = setOf(initialDayIso.coerceIn(1, 7)),
                 startMinuteOfDay = clampedStart,
                 endMinuteOfDay = clampedEnd
             ),
-            taskDraft = TaskDraftState(),
-            activityDraft = ActivityDraftState()
+            taskDraft = TaskDraftState(
+                objective = if (initialKind == CreateItemKind.TASK) cleanTitle else ""
+            ),
+            activityDraft = ActivityDraftState(
+                name = if (initialKind == CreateItemKind.ACTIVITY) cleanTitle else ""
+            )
         )
     }
 
@@ -419,6 +447,7 @@ class CalendarViewModel @Inject constructor(
             .toSet()
         _uiState.value = _uiState.value.copy(
             isEditorOpen = true,
+            openedFromQuickAdd = false,
             createKind = CreateItemKind.EVENT,
             editor = BlockEditorState(
                 editingBlockId = block.id,
@@ -451,7 +480,7 @@ class CalendarViewModel @Inject constructor(
     }
 
     fun closeEditor() {
-        _uiState.value = _uiState.value.copy(isEditorOpen = false)
+        _uiState.value = _uiState.value.copy(isEditorOpen = false, openedFromQuickAdd = false)
     }
 
     fun updateEditor(transform: (BlockEditorState) -> BlockEditorState) {
@@ -950,17 +979,100 @@ class CalendarViewModel @Inject constructor(
                 )
             }
             _uiState.value = _uiState.value.copy(isEditorOpen = false)
+            if (a.goalType == ActivityGoalType.AVOID_ZERO) {
+                android.widget.Toast.makeText(
+                    context,
+                    "Saved privately. Double-tap the Activities tab or banner to open Private Vault.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
     fun logActivityQuick(activity: ActivityEntity, optionalMinutes: Int? = null) {
+        val isMinutes = activity.goalType.startsWith("MINUTES_")
+        val resolvedMinutes = optionalMinutes ?: if (isMinutes) 15 else null
         viewModelScope.launch {
             activityDao.insertLog(
                 ActivityLogEntity(
                     activityId = activity.id,
                     date = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
-                    minutes = optionalMinutes,
+                    minutes = resolvedMinutes,
                     source = ActivityLogSource.QUICK_TAP.name
+                )
+            )
+            com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+        }
+    }
+
+    fun undoLastActivityLogToday(activity: ActivityEntity, isResisted: Boolean = false) {
+        val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
+        viewModelScope.launch {
+            val todayLogs = activityDao.getLogsForActivityOnDate(activity.id, todayKey).filter { log ->
+                if (isResisted) log.source == ActivityLogSource.RESISTED.name
+                else log.source != ActivityLogSource.RESISTED.name
+            }
+            val latest = todayLogs.firstOrNull()
+            if (latest != null) {
+                activityDao.softDeleteLog(latest.id)
+                com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+            }
+        }
+    }
+
+    fun setTodayActivityTotal(activity: ActivityEntity, targetTotal: Int) {
+        val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
+        val clamped = targetTotal.coerceIn(0, 1440)
+        val isMinutes = activity.goalType.startsWith("MINUTES_")
+        viewModelScope.launch {
+            val todayLogs = activityDao.getLogsForActivityOnDate(activity.id, todayKey)
+                .filter { it.source != ActivityLogSource.RESISTED.name }
+            val now = System.currentTimeMillis()
+            todayLogs.forEach { activityDao.softDeleteLog(it.id, now) }
+            if (clamped > 0) {
+                if (isMinutes) {
+                    activityDao.insertLog(
+                        ActivityLogEntity(
+                            activityId = activity.id,
+                            date = todayKey,
+                            minutes = clamped,
+                            source = ActivityLogSource.QUICK_TAP.name,
+                            createdAt = now
+                        )
+                    )
+                } else {
+                    repeat(clamped.coerceAtMost(30)) { idx ->
+                        activityDao.insertLog(
+                            ActivityLogEntity(
+                                activityId = activity.id,
+                                date = todayKey,
+                                minutes = null,
+                                source = ActivityLogSource.QUICK_TAP.name,
+                                createdAt = now + idx
+                            )
+                        )
+                    }
+                }
+            }
+            com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+        }
+    }
+
+    fun setBlockStatusForToday(block: TimeBlockEntity, attendance: BlockAttendance) {
+        val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
+        viewModelScope.launch {
+            policyBridge.setBlockAttendanceForDate(block, todayKey, attendance)
+        }
+    }
+
+    fun logActivityResisted(activity: ActivityEntity) {
+        viewModelScope.launch {
+            activityDao.insertLog(
+                ActivityLogEntity(
+                    activityId = activity.id,
+                    date = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+                    minutes = null,
+                    source = ActivityLogSource.RESISTED.name
                 )
             )
         }
@@ -1088,6 +1200,7 @@ class CalendarViewModel @Inject constructor(
         val appPkgs = task.blockedAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         _uiState.value = _uiState.value.copy(
             isEditorOpen = true,
+            openedFromQuickAdd = false,
             createKind = CreateItemKind.TASK,
             taskDraft = TaskDraftState(
                 editingTaskId = task.id,
@@ -1125,6 +1238,7 @@ class CalendarViewModel @Inject constructor(
         val appPkgs = activity.blockedAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         _uiState.value = _uiState.value.copy(
             isEditorOpen = true,
+            openedFromQuickAdd = false,
             createKind = CreateItemKind.ACTIVITY,
             activityDraft = ActivityDraftState(
                 editingActivityId = activity.id,

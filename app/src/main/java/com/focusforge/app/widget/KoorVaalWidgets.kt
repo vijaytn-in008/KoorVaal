@@ -39,14 +39,23 @@ object WidgetActionBus {
     private val _pendingAction = MutableStateFlow<String?>(null)
     val pendingAction: StateFlow<String?> = _pendingAction.asStateFlow()
 
-    fun emit(action: String?) {
+    var pendingDraftTitle: String? = null
+        private set
+    var pendingFromQuickAdd: Boolean = false
+        private set
+
+    fun emit(action: String?, draftTitle: String? = null, fromQuickAdd: Boolean = false) {
         if (!action.isNullOrBlank()) {
+            pendingDraftTitle = draftTitle?.trim()?.takeIf { it.isNotEmpty() }
+            pendingFromQuickAdd = fromQuickAdd
             _pendingAction.value = action
         }
     }
 
     fun consume() {
         _pendingAction.value = null
+        pendingDraftTitle = null
+        pendingFromQuickAdd = false
     }
 }
 
@@ -133,6 +142,10 @@ object KoorVaalWidgetUpdater {
 
     internal fun loadTopActivity(context: Context): Pair<Long, String> {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val goalType = p.getString(KEY_TOP_ACTIVITY_GOAL_TYPE, "NONE") ?: "NONE"
+        if (goalType == com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name) {
+            return -1L to ""
+        }
         return p.getLong(KEY_TOP_ACTIVITY_ID, -1L) to (p.getString(KEY_TOP_ACTIVITY_NAME, "") ?: "")
     }
 
@@ -140,8 +153,10 @@ object KoorVaalWidgetUpdater {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val id = p.getLong(KEY_TOP_ACTIVITY_ID, -1L)
         val name = p.getString(KEY_TOP_ACTIVITY_NAME, "") ?: ""
-        if (id <= 0L || name.isBlank()) return if (compact) "+ Activity" else "+ New Activity"
         val goalType = p.getString(KEY_TOP_ACTIVITY_GOAL_TYPE, "NONE") ?: "NONE"
+        if (id <= 0L || name.isBlank() || goalType == com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name) {
+            return if (compact) "+ Activity" else "+ New Activity"
+        }
         val todayCount = p.getInt(KEY_TOP_ACTIVITY_TODAY_COUNT, 0)
         val goalValue = p.getInt(KEY_TOP_ACTIVITY_GOAL_VALUE, 0)
         val isMinutes = goalType.startsWith("MINUTES_")
@@ -263,7 +278,10 @@ class KoorVaalWidgetActionReceiver : BroadcastReceiver() {
                     }
                     KoorVaalWidgetUpdater.ACTION_BROADCAST_LOG_ACTIVITY -> {
                         val (actId, _) = KoorVaalWidgetUpdater.loadTopActivity(context)
-                        val allActs = activityDao.getActiveActivities().first().filter { !it.deleted && !it.archived }
+                        val allActs = activityDao.getActiveActivities().first().filter {
+                            !it.deleted && !it.archived &&
+                                it.goalType != com.focusforge.app.data.local.entity.ActivityGoalType.AVOID_ZERO.name
+                        }
                         val target = allActs.firstOrNull { it.id == actId } ?: allActs.firstOrNull()
                         if (target != null) {
                             val isMinutes = target.goalType.startsWith("MINUTES_")

@@ -20,6 +20,7 @@ data class BlockRunEntity(
     val startedAt: Long,
     val endedAt: Long? = null,
     val attendance: String = BlockAttendance.UNANSWERED.name,
+    val scheduledStartMinute: Int = -1,
     val uuid: String = UUID.randomUUID().toString(),
     val updatedAt: Long = System.currentTimeMillis(),
     val deviceId: String = "",

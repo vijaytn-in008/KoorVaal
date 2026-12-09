@@ -17,6 +17,18 @@ interface SessionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(session: SessionEntity): Long
 
+    @androidx.room.Update
+    suspend fun update(session: SessionEntity)
+
+    @Query("SELECT * FROM sessions WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): SessionEntity?
+
+    @Query("SELECT * FROM sessions WHERE startTime = :startTime LIMIT 1")
+    suspend fun getByStartTime(startTime: Long): SessionEntity?
+
+    @Query("DELETE FROM sessions WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Query("SELECT * FROM sessions ORDER BY startTime DESC")
     fun getAllSessions(): Flow<List<SessionEntity>>
 

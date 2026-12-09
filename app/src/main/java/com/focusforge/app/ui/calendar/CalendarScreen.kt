@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.PendingAttendancePrompt
@@ -78,9 +79,11 @@ import com.focusforge.app.ui.components.ForgeTopBar
 import com.focusforge.app.ui.components.SanctuaryAmbientBackground
 import com.focusforge.app.ui.components.StrictWeakeningGateDialog
 import com.focusforge.app.ui.components.adaptiveAccentTextColor
+import com.focusforge.app.ui.theme.Amber500
 import com.focusforge.app.ui.theme.Emerald500
 import com.focusforge.app.ui.theme.Emerald600
 import com.focusforge.app.ui.theme.GlassLevel
+import com.focusforge.app.ui.theme.Indigo500
 import com.focusforge.app.ui.theme.LocalQuickAddController
 import com.focusforge.app.ui.theme.LocalSanctuarySpacing
 
@@ -351,7 +354,8 @@ fun CalendarScreen(
                                     listOf(
                                         CalendarViewMode.TIMELINE to "Today",
                                         CalendarViewMode.WEEKLY to "Week",
-                                        CalendarViewMode.MONTHLY to "Month"
+                                        CalendarViewMode.MONTHLY to "Month",
+                                        CalendarViewMode.YEARLY to "Year"
                                     ).forEach { (mode, label) ->
                                         val sel = uiState.viewMode == mode || (mode == CalendarViewMode.WEEKLY && uiState.viewMode == CalendarViewMode.DAY_DETAIL)
                                         Surface(
@@ -362,7 +366,7 @@ fun CalendarScreen(
                                         ) {
                                             Box(
                                                 contentAlignment = Alignment.Center,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp)
                                             ) {
                                                 Text(
                                                     text = label,
@@ -468,9 +472,13 @@ fun CalendarScreen(
                                 },
                                 onEditBlock = viewModel::openEditBlockEditor,
                                 onSetBlockStatus = unifiedDayViewModel::setBlockStatusForToday,
+                                onLogOneTapStart = unifiedDayViewModel::logOneTapStart,
+                                onLogOneTapDone = unifiedDayViewModel::logOneTapDone,
                                 onSkipBlockWithReason = unifiedDayViewModel::skipBlockWithReason,
                                 onRestoreSkippedBlock = unifiedDayViewModel::restoreSkippedBlock,
                                 onTickTask = viewModel::onTickTask,
+                                onLogTaskStep = unifiedDayViewModel::logTaskStep,
+                                onStartTimerForTask = unifiedDayViewModel::startTimerForTask,
                                 onEditTask = viewModel::openEditTaskEditor,
                                 onRescheduleTaskToTomorrow = unifiedDayViewModel::rescheduleTaskToTomorrow,
                                 onLogActivityQuick = { act, mins -> viewModel.logActivityQuick(act, mins) },
@@ -530,6 +538,8 @@ fun CalendarScreen(
                                 onStartTimerForBlock = viewModel::startTimerForBlock,
                                 onTickTask = viewModel::onTickTask,
                                 onSetBlockStatusForToday = viewModel::setBlockStatusForToday,
+                                onLogOneTapStart = viewModel::logOneTapStart,
+                                onLogOneTapDone = viewModel::logOneTapDone,
                                 blockRunsById = if (uiState.selectedDayIso == uiState.todayIso) uiState.todayBlockRuns else emptyMap()
                             )
                         }
@@ -538,10 +548,26 @@ fun CalendarScreen(
                                 is24HourDevice = uiState.is24HourDevice,
                                 activeBlockId = uiState.activeBlock?.block?.id,
                                 customCategories = customCatMap,
+                                allBlocks = uiState.allBlocks,
+                                allRuns = uiState.allRuns,
                                 blocksForDay = { isoDay, dateKey -> viewModel.blocksForDay(isoDay, dateKey) },
                                 onDaySelected = viewModel::selectDay,
                                 onBlockClick = viewModel::openEditBlockEditor,
-                                onAddBlockForDay = { isoDay -> viewModel.openCreateFlow(CreateItemKind.EVENT, isoDay) }
+                                onAddBlockForDay = { isoDay -> viewModel.openCreateFlow(CreateItemKind.EVENT, isoDay) },
+                                onSetBlockStatusForDate = viewModel::setBlockStatusForDate,
+                                onLogOneTapStart = viewModel::logOneTapStart,
+                                onLogOneTapDone = viewModel::logOneTapDone
+                            )
+                        }
+                        CalendarViewMode.YEARLY -> {
+                            YearlyCalendarView(
+                                allBlocks = uiState.allBlocks,
+                                allRuns = uiState.allRuns,
+                                allSessions = uiState.allSessions,
+                                onOpenDateInTimeline = { dateKey ->
+                                    unifiedDayViewModel.selectDate(dateKey)
+                                    viewModel.setViewMode(CalendarViewMode.TIMELINE)
+                                }
                             )
                         }
                     }
@@ -550,6 +576,8 @@ fun CalendarScreen(
                     TasksListView(
                         tasks = uiState.allTasks,
                         onTickTask = viewModel::onTickTask,
+                        onLogTaskStep = viewModel::logTaskStep,
+                        onStartTimerForTask = viewModel::startTimerForTask,
                         onEditTask = viewModel::openEditTaskEditor,
                         onDeleteTask = { taskToDelete = it },
                         onAddTask = { viewModel.openCreateFlow(CreateItemKind.TASK) }
@@ -596,10 +624,19 @@ fun CalendarScreen(
     }
 }
 
+private enum class TaskOrganizationMode(val label: String) {
+    BY_PRIORITY("Priority"),
+    BY_GROUP("Groups"),
+    BY_DATE("Date")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TasksListView(
     tasks: List<TaskEntity>,
     onTickTask: (TaskEntity) -> Unit,
+    onLogTaskStep: (TaskEntity) -> Unit,
+    onStartTimerForTask: (TaskEntity) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onDeleteTask: (TaskEntity) -> Unit,
     onAddTask: () -> Unit
@@ -609,7 +646,7 @@ private fun TasksListView(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("No tasks yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Capture an objective in one step — tasks without a date live in your Inbox.",
+                    "Capture a prioritized task in seconds — group related work or track 1-tap steps.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -619,8 +656,18 @@ private fun TasksListView(
         return
     }
 
-    val inbox = tasks.filter { it.dueDate == null }
-    val scheduled = tasks.filter { it.dueDate != null }
+    var orgMode by rememberSaveable { mutableStateOf(TaskOrganizationMode.BY_PRIORITY) }
+    var selectedGroupFilter by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val availableGroups = remember(tasks) {
+        tasks.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct().sorted()
+    }
+    val filteredTasks = remember(tasks, selectedGroupFilter) {
+        val activeFilter = selectedGroupFilter
+        if (activeFilter == null) tasks
+        else if (activeFilter == "Ungrouped") tasks.filter { it.groupName.isBlank() }
+        else tasks.filter { it.groupName.equals(activeFilter, ignoreCase = true) }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -642,12 +689,12 @@ private fun TasksListView(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Plan a Detailed Task",
+                            text = "Plan a Task with Priority & Group",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Set due date, time block, focus mode, blocked apps & reminder",
+                            text = "Pick Do Now, Plan, Quick or Later • group tasks • log 1-tap steps",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -660,35 +707,142 @@ private fun TasksListView(
                 }
             }
         }
-        if (scheduled.isNotEmpty()) {
-            item { Text("Today & Upcoming", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-            items(scheduled, key = { it.id }) { task ->
-                TaskRowCard(
-                    task = task,
-                    onTick = { onTickTask(task) },
-                    onEdit = { onEditTask(task) },
-                    onDelete = { onDeleteTask(task) }
-                )
+
+        item(key = "tasks_org_controls") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TaskOrganizationMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = orgMode == mode,
+                            onClick = { orgMode = mode },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                if (availableGroups.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedGroupFilter == null,
+                            onClick = { selectedGroupFilter = null },
+                            label = { Text("All Groups") }
+                        )
+                        availableGroups.forEach { grp ->
+                            FilterChip(
+                                selected = selectedGroupFilter == grp,
+                                onClick = { selectedGroupFilter = if (selectedGroupFilter == grp) null else grp },
+                                label = { Text(grp) }
+                            )
+                        }
+                    }
+                }
             }
         }
-        if (inbox.isNotEmpty()) {
-            item { Text("Inbox", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-            items(inbox, key = { it.id }) { task ->
-                TaskRowCard(
-                    task = task,
-                    onTick = { onTickTask(task) },
-                    onEdit = { onEditTask(task) },
-                    onDelete = { onDeleteTask(task) }
-                )
+
+        when (orgMode) {
+            TaskOrganizationMode.BY_PRIORITY -> {
+                TaskPriority.entries.forEach { pri ->
+                    val bucket = filteredTasks.filter {
+                        TaskPriority.fromStringOrDefault(it.priority) == pri
+                    }
+                    if (bucket.isNotEmpty()) {
+                        item(key = "pri_header_${pri.name}") {
+                            Text(
+                                text = "${pri.shortLabel} (${pri.meaning}) • ${bucket.size}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = when (pri) {
+                                    TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
+                                    TaskPriority.PLAN -> Indigo500
+                                    TaskPriority.QUICK -> Amber500
+                                    TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        items(bucket, key = { it.id }) { task ->
+                            TaskRowCard(
+                                task = task,
+                                onTick = { onTickTask(task) },
+                                onLogStep = { onLogTaskStep(task) },
+                                onStartFocus = { onStartTimerForTask(task) },
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) }
+                            )
+                        }
+                    }
+                }
+            }
+            TaskOrganizationMode.BY_GROUP -> {
+                val grouped = filteredTasks.groupBy { it.groupName.trim().ifBlank { "General / Inbox" } }
+                    .toSortedMap(compareBy<String> { it == "General / Inbox" }.thenBy { it })
+                grouped.forEach { (grpName, grpTasks) ->
+                    item(key = "grp_header_$grpName") {
+                        Text(
+                            text = "$grpName • ${grpTasks.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(
+                        grpTasks.sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder },
+                        key = { it.id }
+                    ) { task ->
+                        TaskRowCard(
+                            task = task,
+                            onTick = { onTickTask(task) },
+                            onLogStep = { onLogTaskStep(task) },
+                            onStartFocus = { onStartTimerForTask(task) },
+                            onEdit = { onEditTask(task) },
+                            onDelete = { onDeleteTask(task) }
+                        )
+                    }
+                }
+            }
+            TaskOrganizationMode.BY_DATE -> {
+                val scheduled = filteredTasks.filter { it.dueDate != null }
+                    .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                val inbox = filteredTasks.filter { it.dueDate == null }
+                    .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                if (scheduled.isNotEmpty()) {
+                    item { Text("Today & Upcoming", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                    items(scheduled, key = { it.id }) { task ->
+                        TaskRowCard(
+                            task = task,
+                            onTick = { onTickTask(task) },
+                            onLogStep = { onLogTaskStep(task) },
+                            onStartFocus = { onStartTimerForTask(task) },
+                            onEdit = { onEditTask(task) },
+                            onDelete = { onDeleteTask(task) }
+                        )
+                    }
+                }
+                if (inbox.isNotEmpty()) {
+                    item { Text("Inbox", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                    items(inbox, key = { it.id }) { task ->
+                        TaskRowCard(
+                            task = task,
+                            onTick = { onTickTask(task) },
+                            onLogStep = { onLogTaskStep(task) },
+                            onStartFocus = { onStartTimerForTask(task) },
+                            onEdit = { onEditTask(task) },
+                            onDelete = { onDeleteTask(task) }
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TaskRowCard(
     task: TaskEntity,
     onTick: () -> Unit,
+    onLogStep: () -> Unit,
+    onStartFocus: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -696,76 +850,155 @@ private fun TaskRowCard(
     val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
     val isOverdue = !isDone && task.dueDate != null && task.dueDate < todayKey
     val isDueToday = !isDone && task.dueDate == todayKey
+    val priority = TaskPriority.fromStringOrDefault(task.priority)
+    val priorityColor = when (priority) {
+        TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
+        TaskPriority.PLAN -> Indigo500
+        TaskPriority.QUICK -> Amber500
+        TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     ForgeCard(
         onClick = onEdit,
         borderColor = when {
             isOverdue -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+            priority == TaskPriority.DO_NOW && !isDone -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
             isDueToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         }
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            IconButton(onClick = onTick) {
-                Icon(
-                    imageVector = if (isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                    contentDescription = "Toggle task",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = task.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    textDecoration = if (isDone) TextDecoration.LineThrough else null
-                )
-                if (task.dueDate != null || task.status != TaskStatus.OPEN.name) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (task.dueDate != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onTick) {
+                    Icon(
+                        imageVector = if (isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                        contentDescription = "Toggle task",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = priorityColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = priority.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = priorityColor,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (task.groupName.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = when {
-                                    isOverdue -> MaterialTheme.colorScheme.errorContainer
-                                    isDueToday -> MaterialTheme.colorScheme.primaryContainer
-                                    else -> MaterialTheme.colorScheme.surfaceVariant
-                                }
+                                color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
-                                    text = when {
-                                        isOverdue -> "Overdue • ${task.dueDate}"
-                                        isDueToday -> "Due Today"
-                                        else -> "Due ${task.dueDate}"
-                                    },
+                                    text = task.groupName,
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = when {
-                                        isOverdue -> MaterialTheme.colorScheme.error
-                                        isDueToday -> MaterialTheme.colorScheme.primary
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
                         }
-                        if (task.status != TaskStatus.OPEN.name) {
-                            Text(
-                                text = task.status,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        if (task.checkInCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Emerald500.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = "${task.checkInCount}x step",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Emerald500,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = task.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (isDone) TextDecoration.LineThrough else null
+                    )
+                    if (task.dueDate != null || task.status != TaskStatus.OPEN.name) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (task.dueDate != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = when {
+                                        isOverdue -> MaterialTheme.colorScheme.errorContainer
+                                        isDueToday -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isOverdue -> "Overdue • ${task.dueDate}"
+                                            isDueToday -> "Due Today"
+                                            else -> "Due ${task.dueDate}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when {
+                                            isOverdue -> MaterialTheme.colorScheme.error
+                                            isDueToday -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (task.status != TaskStatus.OPEN.name) {
+                                Text(
+                                    text = task.status,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
+                IconButton(onClick = onEdit) {
+                    Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(18.dp))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(18.dp))
+                }
             }
-            IconButton(onClick = onEdit) {
-                Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(18.dp))
-            }
-            IconButton(onClick = onDelete) {
-                Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(18.dp))
+
+            if (!isDone) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ForgeActionPill(
+                        text = "+1 Step",
+                        isPrimary = false,
+                        accentColor = Emerald500,
+                        onClick = onLogStep
+                    )
+                    ForgeActionPill(
+                        text = "▶ Start Focus",
+                        isPrimary = true,
+                        accentColor = priorityColor,
+                        onClick = onStartFocus
+                    )
+                }
             }
         }
     }

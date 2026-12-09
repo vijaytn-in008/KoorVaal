@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
 import com.focusforge.app.data.local.entity.TaskEntity
 import com.focusforge.app.data.local.entity.TaskStatus
@@ -72,6 +73,8 @@ fun DayDetailView(
     onStartTimerForBlock: (TimeBlockEntity) -> Unit,
     onTickTask: (TaskEntity) -> Unit,
     onSetBlockStatusForToday: (TimeBlockEntity, com.focusforge.app.data.local.entity.BlockAttendance) -> Unit = { _, _ -> },
+    onLogOneTapStart: (TimeBlockEntity) -> Unit = {},
+    onLogOneTapDone: (TimeBlockEntity) -> Unit = {},
     blockRunsById: Map<Long, com.focusforge.app.data.local.entity.BlockRunEntity> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
@@ -204,11 +207,17 @@ fun DayDetailView(
                                     }
                                 }
                                 val run = blockRunsById[block.id]
+                                val trackingMode = BlockTrackingMode.entries.firstOrNull { it.name == block.trackingMode }
+                                    ?: BlockTrackingMode.WINDOW
                                 val runStatusLabel = when {
-                                    run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED.name -> "✓ Completed"
+                                    trackingMode == BlockTrackingMode.START_ONLY ->
+                                        if ((run?.startedAt ?: 0L) > 0L) "▶ Started Today" else "Start Log"
+                                    trackingMode == BlockTrackingMode.DONE_ONLY ->
+                                        if (run?.endedAt != null) "✓ Done Today" else "Done Log"
+                                    run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED.name -> "✓ Done"
                                     run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.PARTLY.name -> "◐ Partial"
                                     run?.attendance == com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED.name -> "✕ Skipped"
-                                    run?.endedAt != null -> "✓ Completed"
+                                    run?.endedAt != null -> "✓ Done"
                                     else -> null
                                 }
                                 if (runStatusLabel != null) {
@@ -419,23 +428,38 @@ fun DayDetailView(
 
                                 Spacer(modifier = Modifier.height(6.dp))
                                 if (selectedDayIso == todayIso) {
-                                    val curAtt = blockRunsById[block.id]?.attendance
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        listOf(
-                                            com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED to "✓ Done",
-                                            com.focusforge.app.data.local.entity.BlockAttendance.PARTLY to "◐ Partial",
-                                            com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED to "✕ Not Done",
-                                            com.focusforge.app.data.local.entity.BlockAttendance.UNANSWERED to "Reset"
-                                        ).forEach { (att, lbl) ->
-                                            val sel = !isSkippedOnDay && curAtt == att.name
-                                            androidx.compose.material3.FilterChip(
-                                                selected = sel,
-                                                onClick = { onSetBlockStatusForToday(block, att) },
-                                                label = { Text(lbl) }
-                                            )
+                                    val trackingMode = BlockTrackingMode.entries.firstOrNull { it.name == block.trackingMode }
+                                        ?: BlockTrackingMode.WINDOW
+                                    val run = blockRunsById[block.id]
+                                    if (trackingMode == BlockTrackingMode.START_ONLY) {
+                                        val started = (run?.startedAt ?: 0L) > 0L
+                                        OutlinedButton(onClick = { onLogOneTapStart(block) }) {
+                                            Text(if (started) "Update Start Time" else "Log Start Time")
+                                        }
+                                    } else if (trackingMode == BlockTrackingMode.DONE_ONLY) {
+                                        val done = run?.endedAt != null
+                                        OutlinedButton(onClick = { onLogOneTapDone(block) }) {
+                                            Text(if (done) "Done Today • Tap to Undo" else "Mark Done Today")
+                                        }
+                                    } else {
+                                        val curAtt = run?.attendance
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            listOf(
+                                                com.focusforge.app.data.local.entity.BlockAttendance.ATTENDED to "✓ Done",
+                                                com.focusforge.app.data.local.entity.BlockAttendance.PARTLY to "◐ Partial",
+                                                com.focusforge.app.data.local.entity.BlockAttendance.NOT_ATTENDED to "✕ Skipped",
+                                                com.focusforge.app.data.local.entity.BlockAttendance.UNANSWERED to "Reset"
+                                            ).forEach { (att, lbl) ->
+                                                val sel = !isSkippedOnDay && curAtt == att.name
+                                                androidx.compose.material3.FilterChip(
+                                                    selected = sel,
+                                                    onClick = { onSetBlockStatusForToday(block, att) },
+                                                    label = { Text(lbl) }
+                                                )
+                                            }
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))

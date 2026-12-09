@@ -80,7 +80,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.focusforge.app.data.local.entity.ActivityEntity
 import com.focusforge.app.data.local.entity.ActivityGoalType
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.model.BlockingProfile
 import com.focusforge.app.scheduling.ActivityProgressCalculator
@@ -385,6 +387,62 @@ private fun TaskCreationForm(
             }
         }
     }
+
+    Text("Priority", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        TaskPriority.entries.forEach { pri ->
+            FilterChip(
+                selected = state.priority == pri,
+                onClick = { onUpdate { it.copy(priority = pri) } },
+                label = {
+                    Column {
+                        Text(pri.shortLabel, fontWeight = FontWeight.Bold)
+                        Text(
+                            pri.meaning,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    Text("Group (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val presetGroups = listOf("Work", "Study", "Personal", "Health", "Errands")
+    val existingGroups = remember(allTasks) {
+        allTasks.filter { !it.deleted && it.groupName.isNotBlank() }.map { it.groupName.trim() }
+    }
+    val suggestedGroups = remember(existingGroups) {
+        (presetGroups + existingGroups).distinct().take(8)
+    }
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        suggestedGroups.forEach { grp ->
+            val selected = state.groupName.equals(grp, ignoreCase = true)
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    onUpdate { it.copy(groupName = if (selected) "" else grp) }
+                },
+                label = { Text(grp) }
+            )
+        }
+    }
+    OutlinedTextField(
+        value = state.groupName,
+        onValueChange = { valStr -> onUpdate { it.copy(groupName = valStr) } },
+        label = { Text("Custom Group Name (Optional)") },
+        placeholder = { Text("e.g., Semester 4, Home Repairs, Sprint") },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
 
     OutlinedTextField(
         value = state.location,
@@ -1216,16 +1274,101 @@ private fun EventCreationForm(
             }
         }
 
-        val isOvernight = state.endMinuteOfDay < state.startMinuteOfDay
-        Text(
-            text = if (isOvernight) "Time Window (Overnight into next day)" else "Time Window",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Tracking Style", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                BlockTrackingMode.WINDOW to "Start & End Window",
+                BlockTrackingMode.START_ONLY to "1-Tap Start Time",
+                BlockTrackingMode.DONE_ONLY to "1-Tap Done Log"
+            ).forEach { (mode, label) ->
+                FilterChip(
+                    selected = state.trackingMode == mode,
+                    onClick = {
+                        onUpdate {
+                            it.copy(
+                                trackingMode = mode,
+                                endMinuteOfDay = if (mode == BlockTrackingMode.WINDOW) it.endMinuteOfDay else (it.startMinuteOfDay + 15) % 1440
+                            )
+                        }
+                    },
+                    label = { Text(label) }
+                )
+            }
+        }
+
+        if (state.trackingMode == BlockTrackingMode.WINDOW) {
+            val isOvernight = state.endMinuteOfDay < state.startMinuteOfDay
+            Text(
+                text = if (isOvernight) "Time Window (Overnight into next day)" else "Time Window",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    onClick = { showStartPicker = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("Start", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = CalendarViewModel.formatMinutes(state.startMinuteOfDay, is24HourDevice),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    onClick = { showEndPicker = true },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text("End", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = CalendarViewModel.formatMinutes(state.endMinuteOfDay, is24HourDevice),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30 to "30m", 60 to "1h", 120 to "2h", 480 to "8h").forEach { (mins, label) ->
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val nextEnd = (state.startMinuteOfDay + mins) % 1440
+                            onUpdate { it.copy(endMinuteOfDay = nextEnd) }
+                        },
+                        label = { Text("+$label") }
+                    )
+                }
+            }
+        } else {
+            val anchorTitle = if (state.trackingMode == BlockTrackingMode.START_ONLY) "Anchor Start Time" else "Target Check-in Time"
+            val helperCaption = if (state.trackingMode == BlockTrackingMode.START_ONLY) {
+                "One tap logs the exact time you started today."
+            } else {
+                "One tap records completion time for today — no Done / Partial / Skipped prompts."
+            }
+            Text(anchorTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             Surface(
                 onClick = { showStartPicker = true },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
             ) {
@@ -1233,7 +1376,7 @@ private fun EventCreationForm(
                     Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
-                        Text("Start", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(anchorTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = CalendarViewModel.formatMinutes(state.startMinuteOfDay, is24HourDevice),
                             style = MaterialTheme.typography.bodyMedium,
@@ -1242,37 +1385,11 @@ private fun EventCreationForm(
                     }
                 }
             }
-            Surface(
-                onClick = { showEndPicker = true },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-            ) {
-                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text("End", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            text = CalendarViewModel.formatMinutes(state.endMinuteOfDay, is24HourDevice),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-        }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(30 to "30m", 60 to "1h", 120 to "2h", 480 to "8h").forEach { (mins, label) ->
-                FilterChip(
-                    selected = false,
-                    onClick = {
-                        val nextEnd = (state.startMinuteOfDay + mins) % 1440
-                        onUpdate { it.copy(endMinuteOfDay = nextEnd) }
-                    },
-                    label = { Text("+$label") }
-                )
-            }
+            Text(
+                text = helperCaption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
         // Optional Focus / Break Timer Intervals

@@ -67,7 +67,8 @@ enum class CalendarViewMode {
     TIMELINE,
     WEEKLY,
     DAY_DETAIL,
-    MONTHLY
+    MONTHLY,
+    YEARLY
 }
 
 data class ActivityProgressItem(
@@ -95,6 +96,14 @@ data class TaskDraftState(
     val focusType: BlockType = BlockType.DEEP_WORK,
     val nextSteps: String = "",
     val location: String = "",
+    val priority: com.focusforge.app.data.local.entity.TaskPriority = com.focusforge.app.data.local.entity.TaskPriority.PLAN,
+    val groupName: String = "",
+    val originalStatus: String = TaskStatus.OPEN.name,
+    val originalCreatedAt: Long = 0L,
+    val originalDoneAt: Long? = null,
+    val originalCheckInCount: Int = 0,
+    val originalLastLoggedAt: Long? = null,
+    val originalUuid: String = "",
     val reminderMinuteOfDay: Int? = null,
     val autoStartTimerOnReminder: Boolean = false,
     val reminderNotificationOnly: Boolean = false,
@@ -144,6 +153,9 @@ data class BlockEditorState(
     val startMinuteOfDay: Int = 9 * 60,
     val endMinuteOfDay: Int = 11 * 60,
     val allowOverlap: Boolean = false,
+    val trackingMode: com.focusforge.app.data.local.entity.BlockTrackingMode = com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW,
+    val originalCreatedAt: Long = 0L,
+    val originalUuid: String = "",
     val activityId: Long? = null,
     val selectedActivityIds: Set<Long> = emptySet(),
     val selectedBlockedApps: Set<String> = emptySet(),
@@ -192,6 +204,8 @@ data class CalendarUiState(
     val installedApps: List<Pair<String, String>> = emptyList(),
     val appCategories: Map<String, com.focusforge.app.data.model.AppCategoryTag> = emptyMap(),
     val todayBlockRuns: Map<Long, BlockRunEntity> = emptyMap(),
+    val allRuns: List<BlockRunEntity> = emptyList(),
+    val allSessions: List<com.focusforge.app.data.local.entity.SessionEntity> = emptyList(),
     val streakSummary: StreakSummary = StreakSummary()
 )
 
@@ -201,6 +215,7 @@ class CalendarViewModel @Inject constructor(
     private val timeBlockRepository: TimeBlockRepository,
     private val customBlockCategoryDao: CustomBlockCategoryDao,
     private val blockRunDao: BlockRunDao,
+    private val sessionDao: com.focusforge.app.data.local.dao.SessionDao,
     private val taskDao: TaskDao,
     private val activityDao: ActivityDao,
     private val occurrenceEngine: OccurrenceEngine,
@@ -332,8 +347,9 @@ class CalendarViewModel @Inject constructor(
         viewModelScope.launch {
             combine(
                 blockRunDao.getAllRuns(),
-                activityDao.getAllLogs()
-            ) { runs, logs -> runs to logs }.collect { (runs, logs) ->
+                activityDao.getAllLogs(),
+                sessionDao.getAllSessions()
+            ) { runs, logs, sessions -> Triple(runs, logs, sessions) }.collect { (runs, logs, sessions) ->
                 val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
                 val todayMap = runs.filter { !it.deleted && it.date == todayKey }
                     .associateBy { it.blockId }
@@ -347,8 +363,11 @@ class CalendarViewModel @Inject constructor(
                     .toSet()
                 _uiState.value = _uiState.value.copy(
                     todayBlockRuns = todayMap,
+                    allRuns = runs.filter { !it.deleted },
+                    allSessions = sessions,
                     streakSummary = StreakCalculator.calculate(
                         runs = runs,
+                        sessions = sessions.map { it.toDomain() },
                         deepWorkBlockIds = deepWorkIds,
                         activityLogDates = logDates
                     )
@@ -445,6 +464,9 @@ class CalendarViewModel @Inject constructor(
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
+        val tracking = com.focusforge.app.data.local.entity.BlockTrackingMode.entries
+            .firstOrNull { it.name == block.trackingMode }
+            ?: com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW
         _uiState.value = _uiState.value.copy(
             isEditorOpen = true,
             openedFromQuickAdd = false,
@@ -458,8 +480,12 @@ class CalendarViewModel @Inject constructor(
                 focusType = BlockType.fromStringOrDefault(block.focusType),
                 customCategoryId = block.customCategoryId,
                 selectedDays = if (block.specificDate != null) emptySet() else occurrenceEngine.parseDays(block.daysOfWeek),
+                specificDate = block.specificDate,
                 startMinuteOfDay = block.startMinuteOfDay,
                 endMinuteOfDay = block.endMinuteOfDay,
+                trackingMode = tracking,
+                originalCreatedAt = block.createdAt,
+                originalUuid = block.uuid,
                 activityId = block.activityId,
                 selectedActivityIds = selectedActivities,
                 selectedBlockedApps = selectedApps,
@@ -517,11 +543,11 @@ class CalendarViewModel @Inject constructor(
     fun toggleDay(isoDay: Int) {
         updateEditor { state ->
             val next = if (isoDay in state.selectedDays) state.selectedDays - isoDay else state.selectedDays + isoDay
-            state.copy(selectedDays = next)
+            state.copy(selectedDays = next, specificDate = null)
         }
     }
 
-    // --- Save Event (with overnight support & STRICT gate on weakening) ---
+    // --- Save Event (with overnight support, point-in-time modes & STRICT gate on weakening) ---
     fun saveEditorBlock() {
         val e = _uiState.value.editor
         val cleanName = e.name.trim().ifEmpty {
@@ -530,11 +556,17 @@ class CalendarViewModel @Inject constructor(
             }
             catName ?: e.blockType.displayName
         }
-        if (e.endMinuteOfDay == e.startMinuteOfDay) {
+        val isWindow = e.trackingMode == com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW
+        if (isWindow && e.endMinuteOfDay == e.startMinuteOfDay) {
             _uiState.value = _uiState.value.copy(
                 editor = e.copy(errorMessage = "Start and end time cannot be identical.")
             )
             return
+        }
+        val effectiveEndMinute = if (!isWindow && e.endMinuteOfDay == e.startMinuteOfDay) {
+            (e.startMinuteOfDay + 1) % 1440
+        } else {
+            e.endMinuteOfDay
         }
         val activeResolved = _uiState.value.activeBlock
         val activeRunningBlockId = activeResolved?.block?.id
@@ -581,7 +613,10 @@ class CalendarViewModel @Inject constructor(
             daysOfWeek = occurrenceEngine.formatDays(effectiveDays),
             specificDate = specificDate,
             startMinuteOfDay = e.startMinuteOfDay,
-            endMinuteOfDay = e.endMinuteOfDay,
+            endMinuteOfDay = effectiveEndMinute,
+            trackingMode = e.trackingMode.name,
+            createdAt = if (e.editingBlockId != 0L && e.originalCreatedAt > 0L) e.originalCreatedAt else System.currentTimeMillis(),
+            uuid = if (e.editingBlockId != 0L && e.originalUuid.isNotBlank()) e.originalUuid else java.util.UUID.randomUUID().toString(),
             activityId = actIds.firstOrNull(),
             activityIdsCsv = actIds.joinToString(","),
             blockedAppsCsv = e.selectedBlockedApps.joinToString(","),
@@ -810,6 +845,14 @@ class CalendarViewModel @Inject constructor(
                         focusType = t.focusType.name,
                         nextSteps = t.nextSteps.trim(),
                         location = t.location.trim(),
+                        priority = t.priority.name,
+                        groupName = t.groupName.trim(),
+                        status = if (idx == 0 && t.editingTaskId != 0L) t.originalStatus else TaskStatus.OPEN.name,
+                        doneAt = if (idx == 0 && t.editingTaskId != 0L) t.originalDoneAt else null,
+                        checkInCount = if (idx == 0 && t.editingTaskId != 0L) t.originalCheckInCount else 0,
+                        lastLoggedAt = if (idx == 0 && t.editingTaskId != 0L) t.originalLastLoggedAt else null,
+                        createdAt = if (idx == 0 && t.editingTaskId != 0L && t.originalCreatedAt > 0L) t.originalCreatedAt else System.currentTimeMillis(),
+                        uuid = if (idx == 0 && t.editingTaskId != 0L && t.originalUuid.isNotBlank()) t.originalUuid else java.util.UUID.randomUUID().toString(),
                         reminderAtMillis = if (idx == 0) reminderMillis else null
                     )
                 )
@@ -1065,6 +1108,60 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
+    fun setBlockStatusForDate(block: TimeBlockEntity, dateKey: String, attendance: BlockAttendance) {
+        viewModelScope.launch {
+            policyBridge.setBlockAttendanceForDate(block, dateKey, attendance)
+        }
+    }
+
+    fun logOneTapStart(block: TimeBlockEntity, dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis())) {
+        viewModelScope.launch {
+            policyBridge.logOneTapStart(block, dateKey)
+        }
+    }
+
+    fun logOneTapDone(block: TimeBlockEntity, dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis())) {
+        viewModelScope.launch {
+            policyBridge.logOneTapDone(block, dateKey)
+        }
+    }
+
+    fun logTaskStep(task: TaskEntity) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val nextStatus = if (task.status == TaskStatus.OPEN.name) TaskStatus.IN_PROGRESS.name else task.status
+            taskDao.updateTask(
+                task.copy(
+                    status = nextStatus,
+                    checkInCount = task.checkInCount + 1,
+                    lastLoggedAt = now,
+                    updatedAt = now
+                )
+            )
+            taskDao.insertTaskUpdate(
+                TaskUpdateEntity(
+                    taskId = task.id,
+                    progressNote = "1-tap progress step",
+                    status = nextStatus,
+                    createdAt = now
+                )
+            )
+            com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+        }
+    }
+
+    fun startTimerForTask(task: TaskEntity) {
+        val ft = BlockType.fromStringOrDefault(task.focusType)
+        val sessionType = if (ft == BlockType.SHALLOW_WORK) SessionType.SHALLOW else SessionType.DEEP
+        TimerService.startTimer(
+            context = context,
+            subject = task.title,
+            topic = task.nextSteps.ifBlank { task.groupName },
+            durationSeconds = 25 * 60,
+            sessionType = sessionType
+        )
+    }
+
     fun logActivityResisted(activity: ActivityEntity) {
         viewModelScope.launch {
             activityDao.insertLog(
@@ -1196,6 +1293,7 @@ class CalendarViewModel @Inject constructor(
 
     fun openEditTaskEditor(task: TaskEntity) {
         val ft = BlockType.fromStringOrDefault(task.focusType)
+        val prio = com.focusforge.app.data.local.entity.TaskPriority.fromStringOrDefault(task.priority)
         val actIds = task.activityIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }.toSet()
         val appPkgs = task.blockedAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         _uiState.value = _uiState.value.copy(
@@ -1211,7 +1309,16 @@ class CalendarViewModel @Inject constructor(
                 selectedActivityIds = actIds,
                 selectedBlockedApps = appPkgs,
                 focusType = ft,
-                location = task.location
+                nextSteps = task.nextSteps,
+                location = task.location,
+                priority = prio,
+                groupName = task.groupName,
+                originalStatus = task.status,
+                originalCreatedAt = task.createdAt,
+                originalDoneAt = task.doneAt,
+                originalCheckInCount = task.checkInCount,
+                originalLastLoggedAt = task.lastLoggedAt,
+                originalUuid = task.uuid
             )
         )
     }

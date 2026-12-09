@@ -174,16 +174,20 @@ class PolicyBridge @Inject constructor(
 
     private suspend fun ensureActiveBlockRun(block: TimeBlockEntity, nowMillis: Long) {
         val today = ActivityProgressCalculator.dateKey(nowMillis)
-        val existing = blockRunDao.getRunForBlockOnDate(block.id, today)
+        val existing = blockRunDao.getRunForBlockWindow(block.id, today, block.startMinuteOfDay)
         val runId = if (existing == null) {
             blockRunDao.insertRun(
                 BlockRunEntity(
                     blockId = block.id,
                     date = today,
-                    startedAt = nowMillis
+                    startedAt = nowMillis,
+                    scheduledStartMinute = block.startMinuteOfDay
                 )
             )
         } else {
+            if (existing.scheduledStartMinute == -1) {
+                blockRunDao.updateRun(existing.copy(scheduledStartMinute = block.startMinuteOfDay, updatedAt = nowMillis))
+            }
             existing.id
         }
         prefs.edit()
@@ -223,6 +227,9 @@ class PolicyBridge @Inject constructor(
                 postSleepWakeUpNotification(block)
             }
             BlockType.DEEP_WORK, BlockType.SHALLOW_WORK -> {
+                if (block.trackingMode != com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW.name) {
+                    return
+                }
                 val recentSessions = sessionDao.getSessionsSince(run.startedAt).firstOrNull().orEmpty()
                 val sessionMinutes = recentSessions.sumOf { it.durationMin }
                 val wasExplicitlyStarted = SkippedBlockStorage.isBlockStartedOnDate(context, block.id, run.date)
@@ -322,7 +329,7 @@ class PolicyBridge @Inject constructor(
         attendance: BlockAttendance
     ) {
         val now = System.currentTimeMillis()
-        val existing = blockRunDao.getRunForBlockOnDate(block.id, dateKey)
+        val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
         val runId: Long
         if (existing != null) {
             val updatedEndedAt = if (attendance == BlockAttendance.UNANSWERED) null else (existing.endedAt ?: now)
@@ -330,6 +337,7 @@ class PolicyBridge @Inject constructor(
                 existing.copy(
                     attendance = attendance.name,
                     endedAt = updatedEndedAt,
+                    scheduledStartMinute = block.startMinuteOfDay,
                     updatedAt = now
                 )
             )
@@ -342,6 +350,7 @@ class PolicyBridge @Inject constructor(
                     startedAt = now,
                     endedAt = now,
                     attendance = attendance.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
                     updatedAt = now
                 )
             )
@@ -360,6 +369,69 @@ class PolicyBridge @Inject constructor(
         if (runId > 0L) {
             syncAutoActivityLogsForRun(runId, block, dateKey, attendance, now)
         }
+        com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+    }
+
+    suspend fun logOneTapStart(block: TimeBlockEntity, dateKey: String) {
+        val now = System.currentTimeMillis()
+        val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
+        val runId = if (existing != null) {
+            blockRunDao.updateRun(
+                existing.copy(
+                    startedAt = now,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+            existing.id
+        } else {
+            blockRunDao.insertRun(
+                BlockRunEntity(
+                    blockId = block.id,
+                    date = dateKey,
+                    startedAt = now,
+                    endedAt = null,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+        }
+        SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        SkippedBlockStorage.recordBlockStarted(context, block.id, dateKey)
+        syncAutoActivityLogsForRun(runId, block, dateKey, BlockAttendance.ATTENDED, now)
+        com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+    }
+
+    suspend fun logOneTapDone(block: TimeBlockEntity, dateKey: String) {
+        val now = System.currentTimeMillis()
+        val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
+        val runId = if (existing != null) {
+            blockRunDao.updateRun(
+                existing.copy(
+                    endedAt = now,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+            existing.id
+        } else {
+            blockRunDao.insertRun(
+                BlockRunEntity(
+                    blockId = block.id,
+                    date = dateKey,
+                    startedAt = now,
+                    endedAt = now,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+        }
+        SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        syncAutoActivityLogsForRun(runId, block, dateKey, BlockAttendance.ATTENDED, now)
         com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
     }
 

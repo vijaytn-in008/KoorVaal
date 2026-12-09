@@ -19,11 +19,23 @@ import androidx.core.app.NotificationManagerCompat
 import com.focusforge.app.FocusForgeApp
 import com.focusforge.app.MainActivity
 import com.focusforge.app.R
+import com.focusforge.app.data.model.Session
 import com.focusforge.app.data.model.SessionType
+import com.focusforge.app.data.repository.SessionRepository
+import com.focusforge.app.ui.timer.PendingJourney
+import com.focusforge.app.ui.timer.PendingJourneyStorage
 import com.focusforge.app.util.TimeUtils
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 enum class TimerStatus {
     IDLE,
@@ -50,15 +62,22 @@ data class TimerState(
     val breakPhaseSeconds: Int = 0,
     val baseSubject: String = "",
     val cycleLabel: String = "",
-    val phaseEndTimeMillis: Long = 0L
+    val phaseEndTimeMillis: Long = 0L,
+    val accumulatedFocusSeconds: Int = 0,
+    val savedSessionId: Long = 0L
 )
 
 /**
  * Foreground service that manages the focus countdown timer.
  * Runs independently of UI lifecycle so sessions never drop on app minimization or system trim.
  */
+@AndroidEntryPoint
 class TimerService : Service() {
 
+    @Inject
+    lateinit var sessionRepository: SessionRepository
+
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var countDownTimer: CountDownTimer? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -164,6 +183,11 @@ class TimerService : Service() {
 
     private fun onTimerCompleted() {
         val completedState = _timerState.value
+        val updatedAccumulated = if (!completedState.isBreakPhase) {
+            completedState.accumulatedFocusSeconds + completedState.totalSeconds.coerceAtLeast(0)
+        } else {
+            completedState.accumulatedFocusSeconds
+        }
         if (completedState.isPomodoro) {
             if (!completedState.isBreakPhase &&
                 completedState.breaksTaken < completedState.totalBreaks &&
@@ -180,7 +204,8 @@ class TimerService : Service() {
                     cycleLabel = "Break $nextBreakIdx/${completedState.totalBreaks}",
                     totalSeconds = completedState.breakPhaseSeconds,
                     remainingSeconds = completedState.breakPhaseSeconds,
-                    phaseEndTimeMillis = breakNow + completedState.breakPhaseSeconds * 1000L
+                    phaseEndTimeMillis = breakNow + completedState.breakPhaseSeconds * 1000L,
+                    accumulatedFocusSeconds = updatedAccumulated
                 )
                 _timerState.value = breakState
                 startForegroundWithNotification(breakState)
@@ -198,7 +223,8 @@ class TimerService : Service() {
                     cycleLabel = "Focus $nextCycle/${completedState.totalCycles}",
                     totalSeconds = completedState.focusPhaseSeconds,
                     remainingSeconds = completedState.focusPhaseSeconds,
-                    phaseEndTimeMillis = focusNow + completedState.focusPhaseSeconds * 1000L
+                    phaseEndTimeMillis = focusNow + completedState.focusPhaseSeconds * 1000L,
+                    accumulatedFocusSeconds = updatedAccumulated
                 )
                 _timerState.value = focusState
                 startForegroundWithNotification(focusState)
@@ -207,36 +233,76 @@ class TimerService : Service() {
             }
         }
 
-        val finalState = if (completedState.isPomodoro) {
-            completedState.copy(
-                subject = completedState.baseSubject.ifBlank { completedState.subject },
-                totalSeconds = (completedState.focusPhaseSeconds * completedState.totalCycles).coerceAtLeast(1)
-            )
+        val totalFocusSeconds = updatedAccumulated.coerceAtLeast(completedState.totalSeconds).coerceAtLeast(1)
+        val durationMin = maxOf(1, totalFocusSeconds / 60)
+        val cleanSubject = (completedState.baseSubject.ifBlank { completedState.subject }).ifBlank { "General Focus" }
+        val startTime = if (completedState.startTimeMillis > 0L) {
+            completedState.startTimeMillis
         } else {
-            completedState
-        }
-        _timerState.value = finalState
-        showCompletionNotification(finalState)
-
-        val pomoPrefs = getSharedPreferences("focusforge_pomodoro_prefs", Context.MODE_PRIVATE)
-        val completionStyle = pomoPrefs.getString("completion_style", "FULL_SCREEN") ?: "FULL_SCREEN"
-        val frequentBreakPopup = pomoPrefs.getBoolean("frequent_break_popup", true)
-        val isBreakSession = completedState.isBreakPhase
-
-        val shouldLaunchFullScreen = when (completionStyle) {
-            "NOTIFICATION_ONLY" -> false
-            "FINAL_ONLY" -> !isBreakSession
-            else -> !isBreakSession || frequentBreakPopup
+            System.currentTimeMillis() - durationMin * 60_000L
         }
 
-        if (shouldLaunchFullScreen) {
-            launchCompletionFullScreen(finalState)
+        val finalStateBase = completedState.copy(
+            subject = cleanSubject,
+            totalSeconds = totalFocusSeconds,
+            startTimeMillis = startTime,
+            accumulatedFocusSeconds = totalFocusSeconds
+        )
+        _timerState.value = finalStateBase
+
+        // Auto-save completed focus record immediately into Room & PendingJourneyStorage so forgetting to tap Save never loses work
+        serviceScope.launch {
+            val savedId = runCatching {
+                sessionRepository.updateOrInsertSession(
+                    Session(
+                        subject = cleanSubject,
+                        topic = finalStateBase.topic.ifBlank { "Completed" },
+                        startTime = startTime,
+                        durationMin = durationMin,
+                        focusRating = 4,
+                        type = finalStateBase.sessionType
+                    )
+                )
+            }.getOrDefault(0L)
+
+            val persistedState = finalStateBase.copy(savedSessionId = savedId)
+            _timerState.value = persistedState
+
+            val prefs = PendingJourneyStorage.prefs(this@TimerService)
+            PendingJourneyStorage.addOrUpdate(
+                prefs = prefs,
+                item = PendingJourney(
+                    subject = cleanSubject,
+                    topic = persistedState.topic,
+                    startTimeMillis = startTime,
+                    durationMin = durationMin,
+                    durationSeconds = totalFocusSeconds,
+                    sessionType = persistedState.sessionType,
+                    note = "",
+                    savedSessionId = savedId
+                )
+            )
+
+            withContext(Dispatchers.Main) {
+                showCompletionNotification(persistedState)
+                val pomoPrefs = getSharedPreferences("focusforge_pomodoro_prefs", Context.MODE_PRIVATE)
+                val completionStyle = pomoPrefs.getString("completion_style", "FULL_SCREEN") ?: "FULL_SCREEN"
+                val frequentBreakPopup = pomoPrefs.getBoolean("frequent_break_popup", true)
+                val isBreakSession = completedState.isBreakPhase
+                val shouldLaunchFullScreen = when (completionStyle) {
+                    "NOTIFICATION_ONLY" -> false
+                    "FINAL_ONLY" -> !isBreakSession
+                    else -> !isBreakSession || frequentBreakPopup
+                }
+                if (shouldLaunchFullScreen) {
+                    launchCompletionFullScreen(persistedState)
+                }
+                Handler(Looper.getMainLooper()).postDelayed({
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }, 600L)
+            }
         }
-        // Keep FGS alive briefly so Android 14+ BAL exemption applies to the pop-up launch
-        Handler(Looper.getMainLooper()).postDelayed({
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-        }, 600L)
     }
 
     private fun launchCompletionFullScreen(state: TimerState) {
@@ -285,6 +351,7 @@ class TimerService : Service() {
             putExtra(com.focusforge.app.TimerCompletionActivity.EXTRA_DURATION_MIN, durationMin)
             putExtra(com.focusforge.app.TimerCompletionActivity.EXTRA_DURATION_SECONDS, state.totalSeconds.coerceAtLeast(1))
             putExtra(com.focusforge.app.TimerCompletionActivity.EXTRA_SESSION_TYPE, state.sessionType.name)
+            putExtra(com.focusforge.app.TimerCompletionActivity.EXTRA_SAVED_SESSION_ID, state.savedSessionId)
         }
     }
 
@@ -459,6 +526,7 @@ class TimerService : Service() {
     override fun onDestroy() {
         countDownTimer?.cancel()
         countDownTimer = null
+        serviceScope.cancel()
         releaseWakeLock()
         super.onDestroy()
     }

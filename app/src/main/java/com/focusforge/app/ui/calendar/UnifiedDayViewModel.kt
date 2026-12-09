@@ -19,9 +19,13 @@ import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
 import com.focusforge.app.data.local.entity.SessionEntity
 import com.focusforge.app.data.local.entity.SleepLogEntity
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskStatus
+import com.focusforge.app.data.local.entity.TaskUpdateEntity
 import com.focusforge.app.data.local.entity.TimeBlockEntity
+import com.focusforge.app.data.model.SessionType
 import com.focusforge.app.data.repository.DailyNotesStorage
 import com.focusforge.app.data.repository.TimeBlockRepository
+import com.focusforge.app.service.TimerService
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.BlockType
 import com.focusforge.app.scheduling.DayTimelineAggregator
@@ -279,6 +283,59 @@ class UnifiedDayViewModel @Inject constructor(
             policyBridge.setBlockAttendanceForDate(block, dateKey, attendance)
             _localRefreshTrigger.value += 1
         }
+    }
+
+    fun logOneTapStart(block: TimeBlockEntity) {
+        val dateKey = _selectedDateKey.value
+        viewModelScope.launch {
+            policyBridge.logOneTapStart(block, dateKey)
+            _localRefreshTrigger.value += 1
+        }
+    }
+
+    fun logOneTapDone(block: TimeBlockEntity) {
+        val dateKey = _selectedDateKey.value
+        viewModelScope.launch {
+            policyBridge.logOneTapDone(block, dateKey)
+            _localRefreshTrigger.value += 1
+        }
+    }
+
+    fun logTaskStep(task: TaskEntity) {
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val nextStatus = if (task.status == TaskStatus.OPEN.name) TaskStatus.IN_PROGRESS.name else task.status
+            taskDao.updateTask(
+                task.copy(
+                    status = nextStatus,
+                    checkInCount = task.checkInCount + 1,
+                    lastLoggedAt = now,
+                    updatedAt = now
+                )
+            )
+            taskDao.insertTaskUpdate(
+                TaskUpdateEntity(
+                    taskId = task.id,
+                    progressNote = "1-tap progress step",
+                    status = nextStatus,
+                    createdAt = now
+                )
+            )
+            KoorVaalWidgetUpdater.refreshAll(context)
+            _localRefreshTrigger.value += 1
+        }
+    }
+
+    fun startTimerForTask(task: TaskEntity) {
+        val ft = BlockType.fromStringOrDefault(task.focusType)
+        val sessionType = if (ft == BlockType.SHALLOW_WORK) SessionType.SHALLOW else SessionType.DEEP
+        TimerService.startTimer(
+            context = context,
+            subject = task.title,
+            topic = task.nextSteps.ifBlank { task.groupName },
+            durationSeconds = 25 * 60,
+            sessionType = sessionType
+        )
     }
 
     fun undoLastActivityLogToday(activity: ActivityEntity) {

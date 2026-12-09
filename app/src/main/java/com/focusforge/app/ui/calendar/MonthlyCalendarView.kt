@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,13 +48,20 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.focusforge.app.data.local.entity.BlockAttendance
+import com.focusforge.app.data.local.entity.BlockRunEntity
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
 import com.focusforge.app.data.local.entity.TimeBlockEntity
+import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.BlockType
 import com.focusforge.app.scheduling.OccurrenceEngine
+import com.focusforge.app.scheduling.SkippedBlockStorage
 import com.focusforge.app.ui.components.ForgeCard
+import com.focusforge.app.ui.theme.Emerald500
 import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 private data class MonthCell(
@@ -59,18 +69,29 @@ private data class MonthCell(
     val isoDayOfWeek: Int
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MonthlyCalendarView(
     is24HourDevice: Boolean,
     activeBlockId: Long?,
     customCategories: Map<Long, CustomBlockCategoryEntity>,
+    allBlocks: List<TimeBlockEntity> = emptyList(),
+    allRuns: List<BlockRunEntity> = emptyList(),
     blocksForDay: (Int, String?) -> List<TimeBlockEntity>,
     onDaySelected: (Int) -> Unit,
     onBlockClick: (TimeBlockEntity) -> Unit,
     onAddBlockForDay: (Int) -> Unit = {},
+    onSetBlockStatusForDate: (TimeBlockEntity, String, BlockAttendance) -> Unit = { _, _, _ -> },
+    onLogOneTapStart: (TimeBlockEntity, String) -> Unit = { _, _ -> },
+    onLogOneTapDone: (TimeBlockEntity, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var monthOffset by remember { mutableIntStateOf(0) }
+    val occurrenceEngine = remember { OccurrenceEngine() }
+    val skipRevision by SkippedBlockStorage.revision.collectAsState()
+    val runsByBlockDate = remember(allRuns) {
+        allRuns.filter { !it.deleted }.groupBy { it.blockId to it.date }
+    }
     val todayCal = remember { Calendar.getInstance() }
     val displayedCal = remember(monthOffset) {
         (todayCal.clone() as Calendar).apply {
@@ -109,11 +130,17 @@ fun MonthlyCalendarView(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val selectedDateKey = remember(monthOffset, selectedCell.dayOfMonth) {
         val c = (displayedCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, selectedCell.dayOfMonth) }
-        com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(c.timeInMillis)
+        ActivityProgressCalculator.dateKey(c.timeInMillis)
     }
-    val selectedDayBlocks = blocksForDay(selectedCell.isoDayOfWeek, selectedDateKey)
-    var isSelectedDaySkipped by remember(selectedDateKey) {
-        mutableStateOf(com.focusforge.app.scheduling.SkippedBlockStorage.isDaySkipped(ctx, selectedDateKey))
+    val selectedDayBlocks = remember(allBlocks, blocksForDay, selectedCell, selectedDateKey) {
+        if (allBlocks.isNotEmpty()) {
+            occurrenceEngine.blocksForDay(allBlocks, selectedCell.isoDayOfWeek, selectedDateKey)
+        } else {
+            blocksForDay(selectedCell.isoDayOfWeek, selectedDateKey)
+        }
+    }
+    val isSelectedDaySkipped = remember(selectedDateKey, skipRevision) {
+        SkippedBlockStorage.isDaySkipped(ctx, selectedDateKey)
     }
 
     val totalSlots = leadingEmptyCount + monthCells.size
@@ -192,9 +219,16 @@ fun MonthlyCalendarView(
                             val isSelected = cell.dayOfMonth == selectedDayOfMonth
                             val cellDateKey = remember(monthOffset, cell.dayOfMonth) {
                                 val c = (displayedCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, cell.dayOfMonth) }
-                                com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(c.timeInMillis)
+                                ActivityProgressCalculator.dateKey(c.timeInMillis)
                             }
-                            val dayBlocks = blocksForDay(cell.isoDayOfWeek, cellDateKey).filter { it.isEnabled }
+                            val dayBlocks = remember(allBlocks, blocksForDay, cell, cellDateKey) {
+                                val raw = if (allBlocks.isNotEmpty()) {
+                                    occurrenceEngine.blocksForDay(allBlocks, cell.isoDayOfWeek, cellDateKey)
+                                } else {
+                                    blocksForDay(cell.isoDayOfWeek, cellDateKey)
+                                }
+                                raw.filter { it.isEnabled }
+                            }
 
                             Surface(
                                 modifier = Modifier
@@ -239,11 +273,9 @@ fun MonthlyCalendarView(
                                         )
                                     }
 
-                                    val cellDateKey = remember(monthOffset, cell.dayOfMonth) {
-                                        val c = (displayedCal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, cell.dayOfMonth) }
-                                        com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(c.timeInMillis)
+                                    val isCellDaySkipped = remember(cellDateKey, skipRevision) {
+                                        SkippedBlockStorage.isDaySkipped(ctx, cellDateKey)
                                     }
-                                    val isCellDaySkipped = com.focusforge.app.scheduling.SkippedBlockStorage.isDaySkipped(ctx, cellDateKey)
                                     if (isCellDaySkipped) {
                                         Text(
                                             text = "⏭",
@@ -256,13 +288,22 @@ fun MonthlyCalendarView(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             dayBlocks.take(3).forEach { blk ->
-                                                val isBlkSkipped = com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(ctx, blk.id, cellDateKey)
-                                                val type = BlockType.fromStringOrDefault(blk.blockType)
+                                                val isBlkSkipped = SkippedBlockStorage.isSkippedOnDate(ctx, blk.id, cellDateKey)
+                                                val blkRun = runsByBlockDate[blk.id to cellDateKey]?.firstOrNull()
+                                                val dotColor = when {
+                                                    isBlkSkipped -> MaterialTheme.colorScheme.error
+                                                    blkRun?.attendance == BlockAttendance.ATTENDED.name ||
+                                                        blkRun?.endedAt != null -> Emerald500
+                                                    blkRun?.attendance == BlockAttendance.PARTLY.name ||
+                                                        (blkRun != null && blkRun.startedAt > 0L) -> Color(0xFFF59E0B)
+                                                    blkRun?.attendance == BlockAttendance.NOT_ATTENDED.name -> MaterialTheme.colorScheme.error
+                                                    else -> BlockType.fromStringOrDefault(blk.blockType).colorToken
+                                                }
                                                 Box(
                                                     modifier = Modifier
                                                         .size(6.dp)
                                                         .clip(CircleShape)
-                                                        .background(if (isBlkSkipped) MaterialTheme.colorScheme.error else type.colorToken)
+                                                        .background(dotColor)
                                                 )
                                             }
                                             if (dayBlocks.size > 3) {
@@ -305,7 +346,7 @@ fun MonthlyCalendarView(
                 androidx.compose.material3.FilterChip(
                     selected = isSelectedDaySkipped,
                     onClick = {
-                        isSelectedDaySkipped = com.focusforge.app.scheduling.SkippedBlockStorage.toggleSkipWholeDay(
+                        SkippedBlockStorage.toggleSkipWholeDay(
                             ctx,
                             selectedDateKey
                         )
@@ -343,83 +384,219 @@ fun MonthlyCalendarView(
             ) {
                 items(selectedDayBlocks, key = { it.id }) { block ->
                     val type = BlockType.fromStringOrDefault(block.blockType)
+                    val mode = BlockTrackingMode.entries.firstOrNull { it.name == block.trackingMode }
+                        ?: BlockTrackingMode.WINDOW
                     val isActive = block.id == activeBlockId
-                    val isBlkSkipped = isSelectedDaySkipped ||
-                        com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(ctx, block.id, selectedDateKey)
-                    val skipReason = com.focusforge.app.scheduling.SkippedBlockStorage.getSkipReason(ctx, block.id, selectedDateKey)
+                    val isBlockPrefSkipped = remember(block.id, selectedDateKey, skipRevision) {
+                        SkippedBlockStorage.isSkippedOnDate(ctx, block.id, selectedDateKey)
+                    }
+                    val isBlkSkipped = isSelectedDaySkipped || isBlockPrefSkipped
+                    val skipReason = remember(block.id, selectedDateKey, skipRevision) {
+                        SkippedBlockStorage.getSkipReason(ctx, block.id, selectedDateKey)
+                    }
+                    val runsForBlk = runsByBlockDate[block.id to selectedDateKey].orEmpty()
+                    val run = runsForBlk.firstOrNull { it.scheduledStartMinute == block.startMinuteOfDay }
+                        ?: runsForBlk.firstOrNull()
+                    val attendance = run?.attendance?.let { raw ->
+                        BlockAttendance.entries.firstOrNull { it.name == raw }
+                    }
+
+                    val (statusLabel, statusColor) = when {
+                        mode == BlockTrackingMode.START_ONLY -> {
+                            val sAt = run?.startedAt ?: 0L
+                            if (sAt > 0L) {
+                                "Started ${formatEpochTime(sAt, is24HourDevice)} • Changed today" to Color(0xFFF59E0B)
+                            } else {
+                                "Start Log" to MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        }
+                        mode == BlockTrackingMode.DONE_ONLY -> {
+                            val eAt = run?.endedAt
+                            if (eAt != null) {
+                                "Done ${formatEpochTime(eAt, is24HourDevice)} • Changed today" to Emerald500
+                            } else {
+                                "Done Log" to MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        }
+                        isBlkSkipped || attendance == BlockAttendance.NOT_ATTENDED -> "Skipped" to MaterialTheme.colorScheme.error
+                        attendance == BlockAttendance.ATTENDED -> "Done" to Emerald500
+                        attendance == BlockAttendance.PARTLY -> "Partially Done" to Color(0xFFF59E0B)
+                        else -> "Planned" to MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+
                     ForgeCard(
                         onClick = { onBlockClick(block) },
                         borderColor = if (isActive) type.colorToken else type.colorToken.copy(alpha = 0.35f)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(4.dp)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(type.colorToken)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
-                                Text(
-                                    text = "$emoji ${block.name}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(type.colorToken)
                                 )
-                                Text(
-                                    text = "${CalendarViewModel.formatMinutes(block.startMinuteOfDay, is24HourDevice)} – ${CalendarViewModel.formatMinutes(block.endMinuteOfDay, is24HourDevice)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (isBlkSkipped) {
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
                                     Text(
-                                        text = "⏭ Skipped${if (!skipReason.isNullOrBlank()) ": $skipReason" else ""}",
+                                        text = "$emoji ${block.name}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val scheduleLine = when (mode) {
+                                        BlockTrackingMode.START_ONLY ->
+                                            "Anchor ${CalendarViewModel.formatMinutes(block.startMinuteOfDay, is24HourDevice)} • Start time tap"
+                                        BlockTrackingMode.DONE_ONLY ->
+                                            "Target ${CalendarViewModel.formatMinutes(block.startMinuteOfDay, is24HourDevice)} • Done time tap"
+                                        BlockTrackingMode.WINDOW ->
+                                            "${CalendarViewModel.formatMinutes(block.startMinuteOfDay, is24HourDevice)} – ${CalendarViewModel.formatMinutes(block.endMinuteOfDay, is24HourDevice)}"
+                                    }
+                                    Text(
+                                        text = scheduleLine,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!skipReason.isNullOrBlank() && isBlkSkipped) {
+                                        Text(
+                                            text = "Reason: $skipReason",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                                if (!block.isEnabled) {
+                                    Text(
+                                        text = "OFF",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                                Surface(
+                                    color = statusColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = statusLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error
+                                        color = statusColor,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
-                            if (!block.isEnabled) {
-                                Text(
-                                    text = "OFF",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(end = 6.dp)
-                                )
+
+                            // 1-Tap Action / Status Row directly on the card
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                when (mode) {
+                                    BlockTrackingMode.START_ONLY -> {
+                                        val started = run != null && run.startedAt > 0L
+                                        MonthlyActionPill(
+                                            label = if (started) "Update Start Time" else "Log Start Time",
+                                            selected = started,
+                                            accent = Color(0xFFF59E0B),
+                                            onClick = { onLogOneTapStart(block, selectedDateKey) }
+                                        )
+                                    }
+                                    BlockTrackingMode.DONE_ONLY -> {
+                                        MonthlyActionPill(
+                                            label = if (run?.endedAt != null) "Logged Today • Tap to Undo" else "Tap Done Now",
+                                            selected = run?.endedAt != null,
+                                            accent = Emerald500,
+                                            onClick = { onLogOneTapDone(block, selectedDateKey) }
+                                        )
+                                    }
+                                    BlockTrackingMode.WINDOW -> {
+                                        MonthlyActionPill(
+                                            label = "Done",
+                                            selected = attendance == BlockAttendance.ATTENDED && !isBlkSkipped,
+                                            accent = Emerald500,
+                                            onClick = {
+                                                if (isBlockPrefSkipped) {
+                                                    SkippedBlockStorage.clearSkipForDate(ctx, block.id, selectedDateKey)
+                                                }
+                                                onSetBlockStatusForDate(block, selectedDateKey, BlockAttendance.ATTENDED)
+                                            }
+                                        )
+                                        MonthlyActionPill(
+                                            label = "Partially Done",
+                                            selected = attendance == BlockAttendance.PARTLY && !isBlkSkipped,
+                                            accent = Color(0xFFF59E0B),
+                                            onClick = {
+                                                if (isBlockPrefSkipped) {
+                                                    SkippedBlockStorage.clearSkipForDate(ctx, block.id, selectedDateKey)
+                                                }
+                                                onSetBlockStatusForDate(block, selectedDateKey, BlockAttendance.PARTLY)
+                                            }
+                                        )
+                                        MonthlyActionPill(
+                                            label = "Skipped",
+                                            selected = isBlkSkipped || attendance == BlockAttendance.NOT_ATTENDED,
+                                            accent = MaterialTheme.colorScheme.error,
+                                            onClick = {
+                                                val nowSkipped = SkippedBlockStorage.toggleSkipForDate(
+                                                    ctx,
+                                                    block.id,
+                                                    selectedDateKey
+                                                )
+                                                if (nowSkipped) {
+                                                    onSetBlockStatusForDate(block, selectedDateKey, BlockAttendance.NOT_ATTENDED)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
-                            var isBlockSkipped by remember(block.id, selectedDateKey) {
-                                mutableStateOf(
-                                    com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(
-                                        ctx,
-                                        block.id,
-                                        selectedDateKey
-                                    )
-                                )
-                            }
-                            androidx.compose.material3.FilterChip(
-                                selected = isBlockSkipped,
-                                onClick = {
-                                    isBlockSkipped = com.focusforge.app.scheduling.SkippedBlockStorage.toggleSkipForDate(
-                                        ctx,
-                                        block.id,
-                                        selectedDateKey
-                                    )
-                                },
-                                label = { Text(if (isBlockSkipped) "Skipped" else "Skip") }
-                            )
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun MonthlyActionPill(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) accent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+        )
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
+    }
+}
+
+private fun formatEpochTime(epochMillis: Long, is24Hour: Boolean): String {
+    val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMillis))
 }

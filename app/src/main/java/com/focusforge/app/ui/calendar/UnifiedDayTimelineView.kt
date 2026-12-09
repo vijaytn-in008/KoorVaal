@@ -75,9 +75,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focusforge.app.data.local.entity.ActivityEntity
 import com.focusforge.app.data.local.entity.BlockAttendance
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.model.SessionType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.focusforge.app.scheduling.AnytimeActivityChip
 import com.focusforge.app.scheduling.AnytimeTaskItem
 import com.focusforge.app.scheduling.DaySummaryHeader
@@ -131,9 +136,13 @@ fun UnifiedDayTimelineView(
     onStartTimerForBlock: (TimeBlockEntity) -> Unit,
     onEditBlock: (TimeBlockEntity) -> Unit,
     onSetBlockStatus: (TimeBlockEntity, BlockAttendance) -> Unit,
+    onLogOneTapStart: (TimeBlockEntity) -> Unit = {},
+    onLogOneTapDone: (TimeBlockEntity) -> Unit = {},
     onSkipBlockWithReason: (Long, String) -> Unit,
     onRestoreSkippedBlock: (Long) -> Unit,
     onTickTask: (TaskEntity) -> Unit,
+    onLogTaskStep: (TaskEntity) -> Unit = {},
+    onStartTimerForTask: (TaskEntity) -> Unit = {},
     onEditTask: (TaskEntity) -> Unit,
     onRescheduleTaskToTomorrow: (TaskEntity) -> Unit,
     onLogActivityQuick: (ActivityEntity, Int?) -> Unit,
@@ -324,6 +333,8 @@ fun UnifiedDayTimelineView(
                     isDark = isDark,
                     onComplete = { onTickTask(item.task) },
                     onTomorrow = { onRescheduleTaskToTomorrow(item.task) },
+                    onLogStep = { onLogTaskStep(item.task) },
+                    onStartFocus = { onStartTimerForTask(item.task) },
                     onTapDetail = { activeSheet = SheetTarget.TaskTarget(item) }
                 )
             }
@@ -417,6 +428,12 @@ fun UnifiedDayTimelineView(
                         isReadOnly = isReadOnly,
                         isDark = isDark,
                         onStart = { onStartTimerForBlock(item.segment.block) },
+                        onSetStatus = { attendance ->
+                            if (item.isSkipped) onRestoreSkippedBlock(item.segment.block.id)
+                            onSetBlockStatus(item.segment.block, attendance)
+                        },
+                        onLogStartTap = { onLogOneTapStart(item.segment.block) },
+                        onLogDoneTap = { onLogOneTapDone(item.segment.block) },
                         onRequestSkip = {
                             if (item.isSkipped) {
                                 onRestoreSkippedBlock(item.segment.block.id)
@@ -612,6 +629,14 @@ fun UnifiedDayTimelineView(
                 activeSheet = null
                 onSetBlockStatus(block, attendance)
             },
+            onLogOneTapStart = { block ->
+                activeSheet = null
+                onLogOneTapStart(block)
+            },
+            onLogOneTapDone = { block ->
+                activeSheet = null
+                onLogOneTapDone(block)
+            },
             onSkipBlock = { block ->
                 activeSheet = null
                 skipTargetBlock = block
@@ -623,6 +648,14 @@ fun UnifiedDayTimelineView(
             onCompleteTask = { task ->
                 activeSheet = null
                 onTickTask(task)
+            },
+            onLogTaskStep = { task ->
+                activeSheet = null
+                onLogTaskStep(task)
+            },
+            onStartTimerForTask = { task ->
+                activeSheet = null
+                onStartTimerForTask(task)
             },
             onEditTask = { task ->
                 activeSheet = null
@@ -912,12 +945,21 @@ private fun AnytimeTaskRow(
     isDark: Boolean,
     onComplete: () -> Unit,
     onTomorrow: () -> Unit,
+    onLogStep: () -> Unit,
+    onStartFocus: () -> Unit,
     onTapDetail: () -> Unit
 ) {
     val hapticsEnabled = LocalHapticsEnabled.current
     val haptics = LocalHapticFeedback.current
     val spacing = LocalSanctuarySpacing.current
     val task = item.task
+    val priority = TaskPriority.fromStringOrDefault(task.priority)
+    val priorityColor = when (priority) {
+        TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
+        TaskPriority.PLAN -> Indigo500
+        TaskPriority.QUICK -> Amber500
+        TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     val rowContent: @Composable () -> Unit = {
         ForgeCard(
@@ -930,11 +972,11 @@ private fun AnytimeTaskRow(
                     .defaultMinSize(minHeight = spacing.minTapTarget)
                     .padding(horizontal = spacing.listRowPaddingH, vertical = spacing.listRowPaddingV),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .clickable(enabled = !isReadOnly) {
                             if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -949,7 +991,46 @@ private fun AnytimeTaskRow(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = priorityColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = priority.shortLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = adaptiveAccentTextColor(priorityColor, isDark),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                        if (task.groupName.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = task.groupName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (task.checkInCount > 0) {
+                            Text(
+                                text = "${task.checkInCount}x",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = adaptiveAccentTextColor(Emerald500, isDark)
+                            )
+                        }
+                    }
                     Text(
                         text = task.title,
                         style = MaterialTheme.typography.bodyLarge,
@@ -967,6 +1048,23 @@ private fun AnytimeTaskRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (item.isOverdue) adaptiveAccentTextColor(Amber500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
+                    )
+                }
+                if (!isReadOnly) {
+                    ForgeActionPill(
+                        text = "+1",
+                        isPrimary = false,
+                        accentColor = Emerald500,
+                        onClick = {
+                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onLogStep()
+                        }
+                    )
+                    ForgeActionPill(
+                        text = "▶",
+                        isPrimary = true,
+                        accentColor = priorityColor,
+                        onClick = onStartFocus
                     )
                 }
             }
@@ -1004,7 +1102,7 @@ private fun AnytimeTaskRow(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TimelineBlockRow(
     item: DayTimelineItem.TimeBlockItem,
@@ -1012,6 +1110,9 @@ private fun TimelineBlockRow(
     isReadOnly: Boolean,
     isDark: Boolean,
     onStart: () -> Unit,
+    onSetStatus: (BlockAttendance) -> Unit,
+    onLogStartTap: () -> Unit,
+    onLogDoneTap: () -> Unit,
     onRequestSkip: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -1020,7 +1121,11 @@ private fun TimelineBlockRow(
     val spacing = LocalSanctuarySpacing.current
     val block = item.segment.block
     val accent = item.blockType.colorToken
-    val timeLabel = "${DayTimelineAggregator.formatMinute(item.segment.startMinute, is24Hour)} – ${DayTimelineAggregator.formatMinute(item.segment.endMinute, is24Hour)}"
+    val timeLabel = when (item.trackingMode) {
+        BlockTrackingMode.START_ONLY -> "Anchor ${DayTimelineAggregator.formatMinute(item.segment.startMinute, is24Hour)}"
+        BlockTrackingMode.DONE_ONLY -> "Target ${DayTimelineAggregator.formatMinute(item.segment.startMinute, is24Hour)}"
+        BlockTrackingMode.WINDOW -> "${DayTimelineAggregator.formatMinute(item.segment.startMinute, is24Hour)} – ${DayTimelineAggregator.formatMinute(item.segment.endMinute, is24Hour)}"
+    }
     val cardLevel = when {
         item.isNow -> GlassLevel.HERO
         item.isSkipped -> GlassLevel.SUBTLE
@@ -1075,10 +1180,26 @@ private fun TimelineBlockRow(
                             ForgeStatusPill(label = "NEXT", active = true, activeColor = accent)
                         }
                         when {
-                            item.isSkipped -> ForgeStatusPill(label = "SKIPPED", active = false)
+                            item.trackingMode == BlockTrackingMode.START_ONLY -> {
+                                val sAt = item.run?.startedAt ?: 0L
+                                if (sAt > 0L) {
+                                    ForgeStatusPill(label = "STARTED ${formatTapTime(sAt, is24Hour)}", active = true, activeColor = Amber500)
+                                } else {
+                                    ForgeStatusPill(label = "START TAP", active = false)
+                                }
+                            }
+                            item.trackingMode == BlockTrackingMode.DONE_ONLY -> {
+                                val eAt = item.run?.endedAt
+                                if (eAt != null) {
+                                    ForgeStatusPill(label = "DONE ${formatTapTime(eAt, is24Hour)}", active = true, activeColor = Emerald500)
+                                } else {
+                                    ForgeStatusPill(label = "DONE TAP", active = false)
+                                }
+                            }
+                            item.isSkipped -> ForgeStatusPill(label = "SKIPPED", active = true, activeColor = MaterialTheme.colorScheme.error)
                             item.attendance == BlockAttendance.ATTENDED -> ForgeStatusPill(label = "DONE", active = true, activeColor = Emerald500)
                             item.attendance == BlockAttendance.PARTLY -> ForgeStatusPill(label = "PARTIAL", active = true, activeColor = Amber500)
-                            item.attendance == BlockAttendance.NOT_ATTENDED -> ForgeStatusPill(label = "NOT DONE", active = true, activeColor = MaterialTheme.colorScheme.error)
+                            item.attendance == BlockAttendance.NOT_ATTENDED -> ForgeStatusPill(label = "SKIPPED", active = true, activeColor = MaterialTheme.colorScheme.error)
                         }
                         Text(
                             text = timeLabel,
@@ -1116,30 +1237,83 @@ private fun TimelineBlockRow(
                     )
                 }
 
-                if (item.attachedTasks.isNotEmpty() || (item.isNow && !isReadOnly)) {
-                    Row(
+                if (item.attachedTasks.isNotEmpty() || !isReadOnly) {
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = if (item.attachedTasks.isNotEmpty()) {
-                                "${item.attachedTasks.size} attached task(s)"
-                            } else if (item.isExplicitlyStarted) {
-                                "▶ Started"
-                            } else {
-                                "Not started yet"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = if (item.isExplicitlyStarted) adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (item.isNow && !isReadOnly) {
-                            ForgeActionPill(
-                                text = "▶ Start",
-                                isPrimary = true,
-                                accentColor = accent,
-                                onClick = onStart
+                        if (!isReadOnly) {
+                            when (item.trackingMode) {
+                                BlockTrackingMode.START_ONLY -> {
+                                    val started = (item.run?.startedAt ?: 0L) > 0L
+                                    ForgeActionPill(
+                                        text = if (started) "Started Today • Tap to Update" else "▶ Tap Start Time",
+                                        isPrimary = !started,
+                                        accentColor = Amber500,
+                                        onClick = {
+                                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onLogStartTap()
+                                        }
+                                    )
+                                }
+                                BlockTrackingMode.DONE_ONLY -> {
+                                    val doneLogged = item.run?.endedAt != null
+                                    ForgeActionPill(
+                                        text = if (doneLogged) "✓ Done Today • Tap to Undo" else "✓ Tap Done Time",
+                                        isPrimary = !doneLogged,
+                                        accentColor = Emerald500,
+                                        onClick = {
+                                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onLogDoneTap()
+                                        }
+                                    )
+                                }
+                                BlockTrackingMode.WINDOW -> {
+                                    ForgeActionPill(
+                                        text = "✓ Done",
+                                        isPrimary = !item.isSkipped && item.attendance == BlockAttendance.ATTENDED,
+                                        accentColor = Emerald500,
+                                        onClick = {
+                                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSetStatus(BlockAttendance.ATTENDED)
+                                        }
+                                    )
+                                    ForgeActionPill(
+                                        text = "◐ Partial",
+                                        isPrimary = !item.isSkipped && item.attendance == BlockAttendance.PARTLY,
+                                        accentColor = Amber500,
+                                        onClick = {
+                                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSetStatus(BlockAttendance.PARTLY)
+                                        }
+                                    )
+                                    ForgeActionPill(
+                                        text = if (item.isSkipped || item.attendance == BlockAttendance.NOT_ATTENDED) "Skipped" else "Skip",
+                                        isPrimary = item.isSkipped || item.attendance == BlockAttendance.NOT_ATTENDED,
+                                        accentColor = MaterialTheme.colorScheme.error,
+                                        onClick = {
+                                            if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onRequestSkip()
+                                        }
+                                    )
+                                    if (item.isNow) {
+                                        ForgeActionPill(
+                                            text = "▶ Start",
+                                            isPrimary = true,
+                                            accentColor = accent,
+                                            onClick = onStart
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (item.attachedTasks.isNotEmpty()) {
+                            Text(
+                                text = "${item.attachedTasks.size} task(s)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
                     }
@@ -1482,9 +1656,13 @@ private fun TimelineDetailBottomSheet(
     onStartBlock: (TimeBlockEntity) -> Unit,
     onEditBlock: (TimeBlockEntity) -> Unit,
     onSetBlockStatus: (TimeBlockEntity, BlockAttendance) -> Unit,
+    onLogOneTapStart: (TimeBlockEntity) -> Unit,
+    onLogOneTapDone: (TimeBlockEntity) -> Unit,
     onSkipBlock: (TimeBlockEntity) -> Unit,
     onRestoreSkip: (TimeBlockEntity) -> Unit,
     onCompleteTask: (TaskEntity) -> Unit,
+    onLogTaskStep: (TaskEntity) -> Unit,
+    onStartTimerForTask: (TaskEntity) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onRescheduleTask: (TaskEntity) -> Unit,
     onLogActivity: (ActivityEntity, Int?) -> Unit,
@@ -1562,42 +1740,62 @@ private fun TimelineDetailBottomSheet(
                     )
                 }
                 if (!isReadOnly) {
-                    Text(
-                        text = "Status Today (tap anytime to fix)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val curAttendance = target.item.attendance ?: BlockAttendance.UNANSWERED
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            BlockAttendance.ATTENDED to "✓ Done",
-                            BlockAttendance.PARTLY to "◐ Partial",
-                            BlockAttendance.NOT_ATTENDED to "✕ Not Done",
-                            BlockAttendance.UNANSWERED to "Reset Pending"
-                        ).forEach { (att, label) ->
-                            val isSelected = !target.item.isSkipped && curAttendance == att
-                            ForgeActionPill(
-                                text = label,
-                                isPrimary = isSelected,
-                                accentColor = when (att) {
-                                    BlockAttendance.ATTENDED -> Emerald500
-                                    BlockAttendance.PARTLY -> Amber500
-                                    BlockAttendance.NOT_ATTENDED -> MaterialTheme.colorScheme.error
-                                    BlockAttendance.UNANSWERED -> MaterialTheme.colorScheme.primary
-                                },
-                                onClick = { onSetBlockStatus(block, att) }
-                            )
+                    if (target.item.trackingMode == BlockTrackingMode.START_ONLY) {
+                        val sAt = target.item.run?.startedAt ?: 0L
+                        ForgeButton(
+                            text = if (sAt > 0L) "Update Start Time (${formatTapTime(sAt, is24Hour)})" else "Log Start Time Now",
+                            glow = sAt == 0L,
+                            accentColor = Amber500,
+                            onClick = { onLogOneTapStart(block) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else if (target.item.trackingMode == BlockTrackingMode.DONE_ONLY) {
+                        val eAt = target.item.run?.endedAt
+                        ForgeButton(
+                            text = if (eAt != null) "Done Today (${formatTapTime(eAt, is24Hour)}) • Undo" else "Mark Done Today (1-Tap)",
+                            glow = eAt == null,
+                            accentColor = Emerald500,
+                            onClick = { onLogOneTapDone(block) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "Status Today (tap anytime to fix)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val curAttendance = target.item.attendance ?: BlockAttendance.UNANSWERED
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                BlockAttendance.ATTENDED to "✓ Done",
+                                BlockAttendance.PARTLY to "◐ Partial",
+                                BlockAttendance.NOT_ATTENDED to "✕ Skipped",
+                                BlockAttendance.UNANSWERED to "Reset Pending"
+                            ).forEach { (att, label) ->
+                                val isSelected = !target.item.isSkipped && curAttendance == att
+                                ForgeActionPill(
+                                    text = label,
+                                    isPrimary = isSelected,
+                                    accentColor = when (att) {
+                                        BlockAttendance.ATTENDED -> Emerald500
+                                        BlockAttendance.PARTLY -> Amber500
+                                        BlockAttendance.NOT_ATTENDED -> MaterialTheme.colorScheme.error
+                                        BlockAttendance.UNANSWERED -> MaterialTheme.colorScheme.primary
+                                    },
+                                    onClick = { onSetBlockStatus(block, att) }
+                                )
+                            }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ForgeButton(
                             text = "Start Timer",
                             leadingIcon = Icons.Default.PlayArrow,
-                            glow = true,
+                            glow = target.item.trackingMode == BlockTrackingMode.WINDOW,
                             accentColor = accent,
                             onClick = { onStartBlock(block) },
                             modifier = Modifier.weight(1f)
@@ -1624,12 +1822,35 @@ private fun TimelineDetailBottomSheet(
             }
             is SheetTarget.TaskTarget -> {
                 val task = target.item.task
+                val pri = TaskPriority.fromStringOrDefault(task.priority)
+                Text(
+                    text = "${pri.shortLabel} (${pri.meaning})" +
+                        (if (task.groupName.isNotBlank()) " • Group: ${task.groupName}" else "") +
+                        (if (task.checkInCount > 0) " • ${task.checkInCount} check-ins" else ""),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (!isReadOnly) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ForgeButton(
+                            text = "+1 Step",
+                            glow = true,
+                            accentColor = Emerald500,
+                            onClick = { onLogTaskStep(task) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ForgeButton(
+                            text = "▶ Focus",
+                            style = ForgeButtonStyle.SECONDARY,
+                            accentColor = Indigo500,
+                            onClick = { onStartTimerForTask(task) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ForgeButton(
                             text = "Mark Done",
                             leadingIcon = Icons.Default.CheckCircle,
-                            glow = true,
                             onClick = { onCompleteTask(task) },
                             modifier = Modifier.weight(1f)
                         )
@@ -1766,3 +1987,8 @@ private fun TimelineDetailBottomSheet(
 }
 
 private fun itemDuration(item: DayTimelineItem.SleepBand): Int = item.sleepMinutes
+
+private fun formatTapTime(epochMillis: Long, is24Hour: Boolean): String {
+    val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMillis))
+}

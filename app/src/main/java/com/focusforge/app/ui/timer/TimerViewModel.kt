@@ -30,16 +30,37 @@ data class PendingJourney(
     val durationMin: Int,
     val durationSeconds: Int = durationMin * 60,
     val sessionType: SessionType,
-    val note: String = ""
+    val note: String = "",
+    val savedSessionId: Long = 0L
 )
 
 object PendingJourneyStorage {
     private const val PREFS_NAME = "focusforge_pending_journey"
     private const val KEY_LIST_JSON = "pending_journeys_json"
     private const val KEY_LAST_HANDLED = "last_handled_start_time"
+    private const val KEY_HANDLED_SET = "handled_start_times_set"
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isHandled(prefs: SharedPreferences, startTimeMillis: Long): Boolean {
+        if (startTimeMillis <= 0L) return false
+        if (prefs.getLong(KEY_LAST_HANDLED, -1L) == startTimeMillis) return true
+        val set = prefs.getStringSet(KEY_HANDLED_SET, emptySet()) ?: emptySet()
+        return startTimeMillis.toString() in set
+    }
+
+    fun markHandled(prefs: SharedPreferences, startTimeMillis: Long) {
+        if (startTimeMillis <= 0L) return
+        val current = (prefs.getStringSet(KEY_HANDLED_SET, emptySet()) ?: emptySet()).toMutableList()
+        val key = startTimeMillis.toString()
+        if (key !in current) current.add(key)
+        val trimmed = if (current.size > 50) current.takeLast(50).toSet() else current.toSet()
+        prefs.edit()
+            .putLong(KEY_LAST_HANDLED, startTimeMillis)
+            .putStringSet(KEY_HANDLED_SET, trimmed)
+            .apply()
+    }
 
     fun loadAll(prefs: SharedPreferences): List<PendingJourney> {
         val result = mutableListOf<PendingJourney>()
@@ -57,7 +78,8 @@ object PendingJourneyStorage {
                     val typeName = obj.optString("sessionType", SessionType.DEEP.name)
                     val sessionType = runCatching { SessionType.valueOf(typeName) }.getOrDefault(SessionType.DEEP)
                     val note = obj.optString("note", "")
-                    result.add(PendingJourney(subject, topic, startTime, durationMin, durationSeconds, sessionType, note))
+                    val savedSessionId = obj.optLong("savedSessionId", 0L)
+                    result.add(PendingJourney(subject, topic, startTime, durationMin, durationSeconds, sessionType, note, savedSessionId))
                 }
             }
         }
@@ -101,7 +123,7 @@ object PendingJourneyStorage {
         val editor = prefs.edit()
         writeList(editor, current)
         if (lastHandledStartTime != null) {
-            editor.putLong(KEY_LAST_HANDLED, lastHandledStartTime)
+            markHandled(prefs, lastHandledStartTime)
         }
         editor.apply()
         return current
@@ -117,7 +139,7 @@ object PendingJourneyStorage {
         val editor = prefs.edit()
         writeList(editor, current)
         if (lastHandledStartTime != null) {
-            editor.putLong(KEY_LAST_HANDLED, lastHandledStartTime)
+            markHandled(prefs, lastHandledStartTime)
         }
         editor.apply()
         return current
@@ -135,6 +157,7 @@ object PendingJourneyStorage {
                     put("durationSeconds", item.durationSeconds)
                     put("sessionType", item.sessionType.name)
                     put("note", item.note)
+                    put("savedSessionId", item.savedSessionId)
                 }
             )
         }
@@ -198,7 +221,7 @@ class TimerViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             TimerService.timerState.collect { serviceState ->
-                val handledInActivity = prefs.getLong("last_handled_start_time", -1L)
+                val handledInActivity = PendingJourneyStorage.isHandled(prefs, serviceState.startTimeMillis)
                 if (serviceState.status == TimerStatus.IDLE && completedSessionDetails != null) {
                     // External completion activity already handled and reset the service
                     completedSessionDetails = null
@@ -209,18 +232,20 @@ class TimerViewModel @Inject constructor(
                 } else if (serviceState.status == TimerStatus.COMPLETED &&
                     serviceState.startTimeMillis > 0L &&
                     serviceState.startTimeMillis != lastSavedStartTimeMillis &&
-                    serviceState.startTimeMillis != handledInActivity &&
+                    !handledInActivity &&
                     !_formState.value.showRatingDialog
                 ) {
                     completedSessionDetails = serviceState
-                    val completedMin = maxOf(1, serviceState.totalSeconds / 60)
+                    val effectiveSec = serviceState.accumulatedFocusSeconds.coerceAtLeast(serviceState.totalSeconds)
+                    val completedMin = maxOf(1, effectiveSec / 60)
                     _formState.value = _formState.value.copy(
                         showRatingDialog = true,
                         activePendingJourney = null,
                         completedSubject = serviceState.subject.ifBlank { "General Focus" },
                         completedDurationMin = completedMin,
-                        completedDurationSeconds = serviceState.totalSeconds.coerceAtLeast(1),
-                        completedSessionType = serviceState.sessionType
+                        completedDurationSeconds = effectiveSec.coerceAtLeast(1),
+                        completedSessionType = serviceState.sessionType,
+                        pendingJourneys = PendingJourneyStorage.loadAll(prefs)
                     )
                 }
             }
@@ -367,7 +392,10 @@ class TimerViewModel @Inject constructor(
             return
         }
 
-        val elapsedSec = (snapshot.totalSeconds - snapshot.remainingSeconds).coerceAtLeast(0)
+        val currentElapsedSec = if (!snapshot.isBreakPhase) {
+            (snapshot.totalSeconds - snapshot.remainingSeconds).coerceAtLeast(0)
+        } else 0
+        val elapsedSec = snapshot.accumulatedFocusSeconds + currentElapsedSec
         if (elapsedSec <= 0) {
             _formState.value = _formState.value.copy(showRatingDialog = false)
             TimerService.resetState()
@@ -376,7 +404,7 @@ class TimerViewModel @Inject constructor(
 
         lastSavedStartTimeMillis = snapshot.startTimeMillis
         completedSessionDetails = null
-        val remaining = PendingJourneyStorage.remove(prefs, snapshot.startTimeMillis)
+        val remaining = PendingJourneyStorage.remove(prefs, snapshot.startTimeMillis, snapshot.startTimeMillis)
         _formState.value = _formState.value.copy(
             showRatingDialog = false,
             pendingJourneys = remaining,
@@ -391,8 +419,9 @@ class TimerViewModel @Inject constructor(
             } else {
                 System.currentTimeMillis() - (durationMin * 60 * 1000L)
             }
-            sessionRepository.saveSession(
+            sessionRepository.updateOrInsertSession(
                 Session(
+                    id = snapshot.savedSessionId,
                     subject = snapshot.subject.ifBlank { "General Focus" },
                     topic = combineTopicAndNote(snapshot.topic, reflectionNote),
                     startTime = startTime,
@@ -408,7 +437,10 @@ class TimerViewModel @Inject constructor(
         val snapshot = TimerService.timerState.value
         TimerService.stopTimer(context)
 
-        val elapsedSec = (snapshot.totalSeconds - snapshot.remainingSeconds).coerceAtLeast(1)
+        val currentElapsedSec = if (!snapshot.isBreakPhase) {
+            (snapshot.totalSeconds - snapshot.remainingSeconds).coerceAtLeast(0)
+        } else 0
+        val elapsedSec = (snapshot.accumulatedFocusSeconds + currentElapsedSec).coerceAtLeast(1)
         if (snapshot.status != TimerStatus.IDLE) {
             val durationMin = maxOf(1, ceil(elapsedSec / 60.0).toInt())
             val startTime = if (snapshot.startTimeMillis > 0L) {
@@ -416,22 +448,38 @@ class TimerViewModel @Inject constructor(
             } else {
                 System.currentTimeMillis() - (durationMin * 60 * 1000L)
             }
-            val pending = PendingJourney(
-                subject = snapshot.subject.ifBlank { "General Focus" },
-                topic = snapshot.topic,
-                startTimeMillis = startTime,
-                durationMin = durationMin,
-                durationSeconds = elapsedSec,
-                sessionType = snapshot.sessionType,
-                note = reflectionNote.trim()
-            )
-            val updated = PendingJourneyStorage.addOrUpdate(prefs, pending)
+            val cleanNote = reflectionNote.trim()
+            val subj = snapshot.subject.ifBlank { "General Focus" }
             lastSavedStartTimeMillis = snapshot.startTimeMillis
-            _formState.value = _formState.value.copy(
-                showRatingDialog = false,
-                pendingJourneys = updated,
-                activePendingJourney = null
-            )
+            viewModelScope.launch {
+                val savedId = sessionRepository.updateOrInsertSession(
+                    Session(
+                        id = snapshot.savedSessionId,
+                        subject = subj,
+                        topic = combineTopicAndNote(snapshot.topic, cleanNote),
+                        startTime = startTime,
+                        durationMin = durationMin,
+                        focusRating = 4,
+                        type = snapshot.sessionType
+                    )
+                )
+                val pending = PendingJourney(
+                    subject = subj,
+                    topic = snapshot.topic,
+                    startTimeMillis = startTime,
+                    durationMin = durationMin,
+                    durationSeconds = elapsedSec,
+                    sessionType = snapshot.sessionType,
+                    note = cleanNote,
+                    savedSessionId = savedId
+                )
+                val updated = PendingJourneyStorage.addOrUpdate(prefs, pending, startTime)
+                _formState.value = _formState.value.copy(
+                    showRatingDialog = false,
+                    pendingJourneys = updated,
+                    activePendingJourney = null
+                )
+            }
         }
         completedSessionDetails = null
         TimerService.resetState()
@@ -442,15 +490,16 @@ class TimerViewModel @Inject constructor(
         val sessionToSave = completedSessionDetails ?: TimerService.timerState.value
 
         if (pending != null && completedSessionDetails == null && sessionToSave.status == TimerStatus.IDLE) {
-            val remaining = PendingJourneyStorage.remove(prefs, pending.startTimeMillis)
+            val remaining = PendingJourneyStorage.remove(prefs, pending.startTimeMillis, pending.startTimeMillis)
             _formState.value = _formState.value.copy(
                 showRatingDialog = false,
                 pendingJourneys = remaining,
                 activePendingJourney = null
             )
             viewModelScope.launch {
-                sessionRepository.saveSession(
+                sessionRepository.updateOrInsertSession(
                     Session(
+                        id = pending.savedSessionId,
                         subject = pending.subject.ifBlank { "General Focus" },
                         topic = combineTopicAndNote(pending.topic, reflectionNote.ifBlank { pending.note }),
                         startTime = pending.startTimeMillis,
@@ -463,11 +512,10 @@ class TimerViewModel @Inject constructor(
             return
         }
 
-        val handledInPrefs = prefs.getLong("last_handled_start_time", -1L)
         if (sessionToSave.status == TimerStatus.IDLE ||
             (sessionToSave.startTimeMillis > 0L &&
                 (sessionToSave.startTimeMillis == lastSavedStartTimeMillis ||
-                    sessionToSave.startTimeMillis == handledInPrefs))
+                    PendingJourneyStorage.isHandled(prefs, sessionToSave.startTimeMillis)))
         ) {
             _formState.value = _formState.value.copy(showRatingDialog = false, activePendingJourney = null)
             completedSessionDetails = null
@@ -476,10 +524,7 @@ class TimerViewModel @Inject constructor(
         }
 
         lastSavedStartTimeMillis = sessionToSave.startTimeMillis
-        if (sessionToSave.startTimeMillis > 0L) {
-            prefs.edit().putLong("last_handled_start_time", sessionToSave.startTimeMillis).apply()
-        }
-        val remaining = PendingJourneyStorage.remove(prefs, sessionToSave.startTimeMillis)
+        val remaining = PendingJourneyStorage.remove(prefs, sessionToSave.startTimeMillis, sessionToSave.startTimeMillis)
         _formState.value = _formState.value.copy(
             showRatingDialog = false,
             pendingJourneys = remaining,
@@ -489,19 +534,21 @@ class TimerViewModel @Inject constructor(
         TimerService.resetState()
 
         viewModelScope.launch {
-            val elapsedSec = (sessionToSave.totalSeconds - sessionToSave.remainingSeconds).coerceAtLeast(0)
-            val durationMin = if (sessionToSave.status == TimerStatus.COMPLETED || sessionToSave.remainingSeconds == 0) {
-                maxOf(1, sessionToSave.totalSeconds / 60)
+            val effectiveSec = if (sessionToSave.status == TimerStatus.COMPLETED || sessionToSave.remainingSeconds == 0) {
+                sessionToSave.accumulatedFocusSeconds.coerceAtLeast(sessionToSave.totalSeconds)
             } else {
-                maxOf(1, ceil(elapsedSec / 60.0).toInt())
+                val cur = if (!sessionToSave.isBreakPhase) (sessionToSave.totalSeconds - sessionToSave.remainingSeconds).coerceAtLeast(0) else 0
+                sessionToSave.accumulatedFocusSeconds + cur
             }
+            val durationMin = maxOf(1, ceil(effectiveSec / 60.0).toInt())
             val startTime = if (sessionToSave.startTimeMillis > 0L) {
                 sessionToSave.startTimeMillis
             } else {
                 System.currentTimeMillis() - (durationMin * 60 * 1000L)
             }
-            sessionRepository.saveSession(
+            sessionRepository.updateOrInsertSession(
                 Session(
+                    id = sessionToSave.savedSessionId,
                     subject = sessionToSave.subject.ifBlank { "General Focus" },
                     topic = combineTopicAndNote(sessionToSave.topic, reflectionNote),
                     startTime = startTime,
@@ -527,33 +574,50 @@ class TimerViewModel @Inject constructor(
             return
         }
         if (sessionToDefer.status != TimerStatus.IDLE) {
-            val elapsedSec = (sessionToDefer.totalSeconds - sessionToDefer.remainingSeconds).coerceAtLeast(0)
-            val durationMin = if (sessionToDefer.status == TimerStatus.COMPLETED || sessionToDefer.remainingSeconds == 0) {
-                maxOf(1, sessionToDefer.totalSeconds / 60)
+            val effectiveSec = if (sessionToDefer.status == TimerStatus.COMPLETED || sessionToDefer.remainingSeconds == 0) {
+                sessionToDefer.accumulatedFocusSeconds.coerceAtLeast(sessionToDefer.totalSeconds)
             } else {
-                maxOf(1, ceil(elapsedSec / 60.0).toInt())
+                val cur = if (!sessionToDefer.isBreakPhase) (sessionToDefer.totalSeconds - sessionToDefer.remainingSeconds).coerceAtLeast(0) else 0
+                sessionToDefer.accumulatedFocusSeconds + cur
             }
+            val durationMin = maxOf(1, ceil(effectiveSec / 60.0).toInt())
             val startTime = if (sessionToDefer.startTimeMillis > 0L) {
                 sessionToDefer.startTimeMillis
             } else {
                 System.currentTimeMillis() - (durationMin * 60 * 1000L)
             }
-            val pending = PendingJourney(
-                subject = sessionToDefer.subject.ifBlank { "General Focus" },
-                topic = sessionToDefer.topic,
-                startTimeMillis = startTime,
-                durationMin = durationMin,
-                durationSeconds = sessionToDefer.totalSeconds.coerceAtLeast(1),
-                sessionType = sessionToDefer.sessionType,
-                note = reflectionNote.trim()
-            )
-            val updatedList = PendingJourneyStorage.addOrUpdate(prefs, pending)
+            val subj = sessionToDefer.subject.ifBlank { "General Focus" }
+            val cleanNote = reflectionNote.trim()
             lastSavedStartTimeMillis = sessionToDefer.startTimeMillis
-            _formState.value = _formState.value.copy(
-                showRatingDialog = false,
-                pendingJourneys = updatedList,
-                activePendingJourney = null
-            )
+            viewModelScope.launch {
+                val savedId = sessionRepository.updateOrInsertSession(
+                    Session(
+                        id = sessionToDefer.savedSessionId,
+                        subject = subj,
+                        topic = combineTopicAndNote(sessionToDefer.topic, cleanNote),
+                        startTime = startTime,
+                        durationMin = durationMin,
+                        focusRating = 4,
+                        type = sessionToDefer.sessionType
+                    )
+                )
+                val pending = PendingJourney(
+                    subject = subj,
+                    topic = sessionToDefer.topic,
+                    startTimeMillis = startTime,
+                    durationMin = durationMin,
+                    durationSeconds = effectiveSec.coerceAtLeast(1),
+                    sessionType = sessionToDefer.sessionType,
+                    note = cleanNote,
+                    savedSessionId = savedId
+                )
+                val updatedList = PendingJourneyStorage.addOrUpdate(prefs, pending, startTime)
+                _formState.value = _formState.value.copy(
+                    showRatingDialog = false,
+                    pendingJourneys = updatedList,
+                    activePendingJourney = null
+                )
+            }
         } else {
             _formState.value = _formState.value.copy(showRatingDialog = false, activePendingJourney = null)
         }
@@ -573,9 +637,9 @@ class TimerViewModel @Inject constructor(
     }
 
     fun refreshPendingJourney() {
-        val handledInActivity = prefs.getLong("last_handled_start_time", -1L)
+        val detailsStart = completedSessionDetails?.startTimeMillis ?: -1L
         val shouldDismiss = completedSessionDetails != null &&
-            (completedSessionDetails?.startTimeMillis == handledInActivity ||
+            (PendingJourneyStorage.isHandled(prefs, detailsStart) ||
                 TimerService.timerState.value.status == TimerStatus.IDLE)
         if (shouldDismiss) {
             completedSessionDetails = null

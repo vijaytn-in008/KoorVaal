@@ -483,6 +483,7 @@ class BackupRestoreManager @Inject constructor(
                             put("breakIntervalMin", b.breakIntervalMin ?: JSONObject.NULL)
                             put("reminderSoundMode", b.reminderSoundMode)
                             put("location", b.location)
+                            put("trackingMode", b.trackingMode)
                             put("uuid", b.uuid)
                             put("deleted", b.deleted)
                         })
@@ -500,6 +501,10 @@ class BackupRestoreManager @Inject constructor(
                             put("focusType", t.focusType)
                             put("nextSteps", t.nextSteps)
                             put("location", t.location)
+                            put("priority", t.priority)
+                            put("groupName", t.groupName)
+                            put("checkInCount", t.checkInCount)
+                            put("lastLoggedAt", t.lastLoggedAt ?: JSONObject.NULL)
                             put("uuid", t.uuid)
                             put("deleted", t.deleted)
                         })
@@ -559,6 +564,7 @@ class BackupRestoreManager @Inject constructor(
                             put("startedAt", r.startedAt)
                             put("endedAt", r.endedAt ?: JSONObject.NULL)
                             put("attendance", r.attendance)
+                            put("scheduledStartMinute", r.scheduledStartMinute)
                             put("uuid", r.uuid)
                             put("deleted", r.deleted)
                         })
@@ -683,6 +689,7 @@ class BackupRestoreManager @Inject constructor(
                         breakIntervalMin = if (o.isNull("breakIntervalMin")) null else o.optInt("breakIntervalMin"),
                         reminderSoundMode = o.optString("reminderSoundMode", "DEFAULT"),
                         location = o.optString("location", ""),
+                        trackingMode = o.optString("trackingMode", "WINDOW"),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },
                         deleted = o.optBoolean("deleted", false)
                     )
@@ -707,6 +714,10 @@ class BackupRestoreManager @Inject constructor(
                         focusType = o.optString("focusType", "DEEP_WORK"),
                         nextSteps = o.optString("nextSteps", ""),
                         location = o.optString("location", ""),
+                        priority = o.optString("priority", "PLAN"),
+                        groupName = o.optString("groupName", ""),
+                        checkInCount = o.optInt("checkInCount", 0),
+                        lastLoggedAt = if (o.isNull("lastLoggedAt")) null else o.optLong("lastLoggedAt"),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },
                         deleted = o.optBoolean("deleted", false)
                     )

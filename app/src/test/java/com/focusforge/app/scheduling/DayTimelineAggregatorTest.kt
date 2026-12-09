@@ -3,8 +3,12 @@ package com.focusforge.app.scheduling
 import com.focusforge.app.data.local.entity.ActivityEntity
 import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.ActivityLogEntity
+import com.focusforge.app.data.local.entity.BlockAttendance
+import com.focusforge.app.data.local.entity.BlockRunEntity
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.SessionEntity
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.model.SessionType
@@ -333,5 +337,91 @@ class DayTimelineAggregatorTest {
         assertEquals(75, chip.progress)
         assertEquals(30, chip.todayProgress)
         assertFalse(chip.isGoalMet)
+    }
+
+    @Test
+    fun `one-tap tracking blocks suppress isNow and match runs by scheduledStartMinute`() {
+        val todayKey = "2026-12-06"
+        val nowMs = epochFor(2026, 12, 6, 9, 5) // Sunday (iso 7), 09:05
+        val startOnlyBlock = TimeBlockEntity(
+            id = 51L,
+            name = "Morning Wake Tap",
+            blockType = BlockType.DEEP_WORK.name,
+            trackingMode = BlockTrackingMode.START_ONLY.name,
+            daysOfWeek = "1,2,3,4,5,6,7",
+            startMinuteOfDay = 9 * 60,
+            endMinuteOfDay = 9 * 60 + 15,
+            isEnabled = true,
+            createdAt = epochFor(2026, 12, 1, 8, 0)
+        )
+        val morningRun = BlockRunEntity(
+            id = 101L,
+            blockId = 51L,
+            date = todayKey,
+            startedAt = nowMs,
+            scheduledStartMinute = 9 * 60,
+            attendance = BlockAttendance.PARTLY.name
+        )
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = listOf(startOnlyBlock),
+            customCategories = emptyList(),
+            runsOnDate = listOf(morningRun),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = emptyList(),
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 0,
+            timeZone = tz
+        )
+
+        val blockItems = snap.timelineItems.filterIsInstance<DayTimelineItem.TimeBlockItem>()
+        assertEquals(1, blockItems.size)
+        val item = blockItems.first()
+        assertEquals(BlockTrackingMode.START_ONLY, item.trackingMode)
+        assertFalse(item.isNow)
+        assertFalse(item.isNext)
+        assertEquals(morningRun.id, item.run?.id)
+    }
+
+    @Test
+    fun `anytime tasks sort by TaskPriority order`() {
+        val todayKey = "2026-12-06"
+        val nowMs = epochFor(2026, 12, 6, 10, 0)
+        val tasks = listOf(
+            TaskEntity(id = 1L, title = "Low", dueDate = todayKey, priority = TaskPriority.LATER.name, createdAt = 300L),
+            TaskEntity(id = 2L, title = "Urgent Now", dueDate = todayKey, priority = TaskPriority.DO_NOW.name, createdAt = 100L),
+            TaskEntity(id = 3L, title = "Deep Plan", dueDate = todayKey, priority = TaskPriority.PLAN.name, createdAt = 200L)
+        )
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = tasks,
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 0,
+            timeZone = tz
+        )
+
+        assertEquals(listOf("Urgent Now", "Deep Plan", "Low"), snap.anytimeTasks.map { it.task.title })
     }
 }

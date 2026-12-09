@@ -17,6 +17,8 @@ interface SessionRepository {
     fun getTotalDeepWorkMinutesSince(since: Long): Flow<Int>
     fun getSessionsSince(since: Long): Flow<List<Session>>
     suspend fun saveSession(session: Session): Long
+    suspend fun updateOrInsertSession(session: Session): Long
+    suspend fun deleteSessionById(id: Long)
     suspend fun deleteSession(session: Session)
 }
 
@@ -60,6 +62,29 @@ class SessionRepositoryImpl @Inject constructor(
 
     override suspend fun saveSession(session: Session): Long {
         return sessionDao.insert(SessionEntity.fromDomain(session))
+    }
+
+    override suspend fun updateOrInsertSession(session: Session): Long {
+        val byId = if (session.id > 0L) sessionDao.getById(session.id) else null
+        val existing = byId ?: if (session.startTime > 0L) sessionDao.getByStartTime(session.startTime) else null
+        return if (existing != null) {
+            sessionDao.update(
+                existing.copy(
+                    subject = session.subject,
+                    topic = session.topic,
+                    durationMin = session.durationMin,
+                    focusRating = session.focusRating,
+                    type = session.type
+                )
+            )
+            existing.id
+        } else {
+            sessionDao.insert(SessionEntity.fromDomain(session))
+        }
+    }
+
+    override suspend fun deleteSessionById(id: Long) {
+        if (id > 0L) sessionDao.deleteById(id)
     }
 
     override suspend fun deleteSession(session: Session) {

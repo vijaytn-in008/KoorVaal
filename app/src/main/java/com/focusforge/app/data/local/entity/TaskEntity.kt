@@ -12,6 +12,23 @@ enum class TaskStatus {
     DROPPED
 }
 
+enum class TaskPriority(
+    val shortLabel: String,
+    val meaning: String,
+    val sortOrder: Int
+) {
+    DO_NOW("Do Now", "Urgent & Important", 0),
+    PLAN("Plan", "Important • Not Urgent", 1),
+    QUICK("Quick", "Urgent • Low Impact", 2),
+    LATER("Later", "Low Priority", 3);
+
+    companion object {
+        fun fromStringOrDefault(raw: String?): TaskPriority {
+            return entries.firstOrNull { it.name == raw } ?: PLAN
+        }
+    }
+}
+
 @Entity(tableName = "tasks")
 data class TaskEntity(
     @PrimaryKey(autoGenerate = true)
@@ -33,7 +50,11 @@ data class TaskEntity(
     val activityIdsCsv: String = "",
     val blockedAppsCsv: String = "",
     val nextSteps: String = "",
-    val location: String = ""
+    val location: String = "",
+    val priority: String = TaskPriority.PLAN.name,
+    val groupName: String = "",
+    val checkInCount: Int = 0,
+    val lastLoggedAt: Long? = null
 )
 
 @Entity(tableName = "task_updates")

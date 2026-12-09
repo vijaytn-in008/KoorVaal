@@ -11,6 +11,12 @@ import java.util.UUID
  * [startMinuteOfDay] and [endMinuteOfDay] are minutes since midnight in [0..1439].
  * When [endMinuteOfDay] < [startMinuteOfDay], the block spans overnight into the next day.
  */
+enum class BlockTrackingMode(val label: String, val hint: String) {
+    WINDOW("Start & End", "Full time window with Done / Partial / Skipped"),
+    START_ONLY("Start Time Tap", "One-tap log when you begin"),
+    DONE_ONLY("Done Time Tap", "One-tap log when completed today")
+}
+
 @Entity(tableName = "time_blocks")
 data class TimeBlockEntity(
     @PrimaryKey(autoGenerate = true)
@@ -46,7 +52,8 @@ data class TimeBlockEntity(
     val breakIntervalMin: Int? = null,
     val reminderSoundMode: String = "DEFAULT", // DEFAULT | CUSTOM | VIBRATION
     val reminderSoundUri: String? = null,
-    val location: String = ""
+    val location: String = "",
+    val trackingMode: String = BlockTrackingMode.WINDOW.name
 ) {
     val isOvernight: Boolean
         get() = endMinuteOfDay < startMinuteOfDay

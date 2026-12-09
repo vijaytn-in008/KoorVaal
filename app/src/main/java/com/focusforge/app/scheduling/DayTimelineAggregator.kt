@@ -6,10 +6,12 @@ import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.ActivityLogEntity
 import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.BlockRunEntity
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
 import com.focusforge.app.data.local.entity.SessionEntity
 import com.focusforge.app.data.local.entity.SleepLogEntity
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.repository.DailyNoteEntry
@@ -115,7 +117,8 @@ sealed interface DayTimelineItem {
         val isExplicitlyStarted: Boolean,
         val attachedTasks: List<TaskEntity>,
         val linkedActivities: List<ActivityEntity>,
-        val run: BlockRunEntity?
+        val run: BlockRunEntity?,
+        val trackingMode: BlockTrackingMode = BlockTrackingMode.WINDOW
     ) : DayTimelineItem {
         override val contentType: String = "TimeBlockItem"
     }
@@ -183,7 +186,11 @@ object DayTimelineAggregator {
 
         val customCategoryMap = customCategories.associateBy { it.id }
         val activityMap = activeActivities.filter { !it.deleted && !it.archived }.associateBy { it.id }
-        val runsByBlockId = runsOnDate.filter { !it.deleted }.associateBy { it.blockId }
+        val activeRuns = runsOnDate.filter { !it.deleted }
+        val runsByWindowKey = activeRuns
+            .filter { it.scheduledStartMinute >= 0 }
+            .associateBy { it.blockId to it.scheduledStartMinute }
+        val runsByBlockId = activeRuns.associateBy { it.blockId }
         val tasksByBlockId = allTasks
             .filter { !it.deleted && it.scheduledBlockId != null }
             .groupBy { it.scheduledBlockId!! }
@@ -204,11 +211,14 @@ object DayTimelineAggregator {
             }
         }
 
-        // Determine NEXT upcoming enabled non-skipped block on Today
+        // Determine NEXT upcoming enabled non-skipped window block on Today
         val nextUpcomingKey: Pair<Long, Int>? = if (isToday && !isWholeDaySkipped) {
             workSegments
                 .filter { seg ->
-                    seg.block.isEnabled &&
+                    val mode = BlockTrackingMode.entries.firstOrNull { it.name == seg.block.trackingMode }
+                        ?: BlockTrackingMode.WINDOW
+                    mode == BlockTrackingMode.WINDOW &&
+                        seg.block.isEnabled &&
                         seg.block.id !in skipReasonsByBlockId &&
                         seg.startMinute > currentMinute
                 }
@@ -273,16 +283,24 @@ object DayTimelineAggregator {
             workSegments.forEach { seg ->
                 val block = seg.block
                 val type = BlockType.fromStringOrDefault(block.blockType)
+                val trackingMode = BlockTrackingMode.entries.firstOrNull { it.name == block.trackingMode }
+                    ?: BlockTrackingMode.WINDOW
                 val customCat = block.customCategoryId?.let { customCategoryMap[it] }
                 val skipReason = skipReasonsByBlockId[block.id] ?: if (isWholeDaySkipped) "Whole day skipped" else null
                 val isSkipped = skipReason != null
-                val run = runsByBlockId[block.id]
+                val run = runsByWindowKey[block.id to seg.startMinute]
+                    ?: runsByBlockId[block.id]?.takeIf { it.scheduledStartMinute < 0 || block.startMinuteOfDay == seg.startMinute }
                 val attendance = run?.attendance?.let { raw ->
                     BlockAttendance.entries.firstOrNull { it.name == raw }
                 }
-                val isNow = isToday && !isSkipped && block.isEnabled &&
+                val isNow = trackingMode == BlockTrackingMode.WINDOW &&
+                    isToday &&
+                    !isSkipped &&
+                    block.isEnabled &&
                     currentMinute in seg.startMinute until seg.endMinute
-                val isNext = !isNow && nextUpcomingKey == (block.id to seg.startMinute)
+                val isNext = trackingMode == BlockTrackingMode.WINDOW &&
+                    !isNow &&
+                    nextUpcomingKey == (block.id to seg.startMinute)
                 val linkedActIds = buildSet {
                     block.activityId?.let { add(it) }
                     block.activityIdsCsv.split(",").mapNotNull { it.trim().toLongOrNull() }.forEach { add(it) }
@@ -306,7 +324,8 @@ object DayTimelineAggregator {
                         isExplicitlyStarted = block.id in startedBlockIdsOnDate || run != null,
                         attachedTasks = attachedTasks,
                         linkedActivities = linkedActivities,
-                        run = run
+                        run = run,
+                        trackingMode = trackingMode
                     )
                 )
             }
@@ -374,6 +393,7 @@ object DayTimelineAggregator {
                 }
                 .sortedWith(
                     compareBy<AnytimeTaskItem> { !it.isOverdue }
+                        .thenBy { TaskPriority.fromStringOrDefault(it.task.priority).sortOrder }
                         .thenBy { it.isInbox }
                         .thenByDescending { it.task.createdAt }
                 )

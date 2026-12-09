@@ -48,7 +48,7 @@ import com.focusforge.app.data.local.entity.TimeBlockEntity
         ActivityLogEntity::class,
         ActivityGoalHistoryEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -395,6 +395,17 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `sleep_logs` ADD COLUMN `qualityRating` INTEGER NOT NULL DEFAULT 4")
                 db.execSQL("ALTER TABLE `sleep_logs` ADD COLUMN `qualityNote` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `trackingMode` TEXT NOT NULL DEFAULT 'WINDOW'")
+                db.execSQL("ALTER TABLE `block_runs` ADD COLUMN `scheduledStartMinute` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `priority` TEXT NOT NULL DEFAULT 'PLAN'")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `groupName` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `checkInCount` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `lastLoggedAt` INTEGER")
             }
         }
     }

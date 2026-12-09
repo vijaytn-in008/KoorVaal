@@ -39,6 +39,7 @@ class TimerCompletionActivity : ComponentActivity() {
         const val EXTRA_DURATION_MIN = "extra_duration_min"
         const val EXTRA_DURATION_SECONDS = "extra_duration_seconds"
         const val EXTRA_SESSION_TYPE = "extra_session_type"
+        const val EXTRA_SAVED_SESSION_ID = "extra_saved_session_id"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,6 +57,7 @@ class TimerCompletionActivity : ComponentActivity() {
         )
         val sessionTypeName = intent.getStringExtra(EXTRA_SESSION_TYPE) ?: SessionType.DEEP.name
         val sessionType = runCatching { SessionType.valueOf(sessionTypeName) }.getOrDefault(SessionType.DEEP)
+        val savedSessionId = intent.getLongExtra(EXTRA_SAVED_SESSION_ID, 0L)
 
         setContent {
             FocusForgeTheme {
@@ -69,7 +71,7 @@ class TimerCompletionActivity : ComponentActivity() {
                     onRatingSelected = { selectedRating = it.coerceIn(1, 5) },
                     onSaveNow = { note ->
                         val prefs = PendingJourneyStorage.prefs(this@TimerCompletionActivity)
-                        if (startTimeMillis > 0L && prefs.getLong("last_handled_start_time", -1L) == startTimeMillis) {
+                        if (startTimeMillis > 0L && PendingJourneyStorage.isHandled(prefs, startTimeMillis)) {
                             TimerService.resetState()
                             finish()
                         } else {
@@ -85,8 +87,9 @@ class TimerCompletionActivity : ComponentActivity() {
                             )
                             TimerService.resetState()
                             lifecycleScope.launch {
-                                sessionRepository.saveSession(
+                                sessionRepository.updateOrInsertSession(
                                     Session(
+                                        id = savedSessionId,
                                         subject = subject,
                                         topic = combinedTopic,
                                         startTime = startTimeMillis,
@@ -100,21 +103,37 @@ class TimerCompletionActivity : ComponentActivity() {
                         }
                     },
                     onSaveLater = { note ->
-                        PendingJourneyStorage.addOrUpdate(
-                            prefs = PendingJourneyStorage.prefs(this@TimerCompletionActivity),
-                            item = PendingJourney(
-                                subject = subject,
-                                topic = topic,
-                                startTimeMillis = startTimeMillis,
-                                durationMin = durationMin,
-                                durationSeconds = durationSeconds,
-                                sessionType = sessionType,
-                                note = note.trim()
-                            ),
-                            lastHandledStartTime = startTimeMillis
-                        )
-                        TimerService.resetState()
-                        finish()
+                        val prefs = PendingJourneyStorage.prefs(this@TimerCompletionActivity)
+                        lifecycleScope.launch {
+                            val ensuredId = if (savedSessionId > 0L) savedSessionId else {
+                                sessionRepository.updateOrInsertSession(
+                                    Session(
+                                        subject = subject,
+                                        topic = topic.ifBlank { "Completed" },
+                                        startTime = startTimeMillis,
+                                        durationMin = durationMin,
+                                        focusRating = 4,
+                                        type = sessionType
+                                    )
+                                )
+                            }
+                            PendingJourneyStorage.addOrUpdate(
+                                prefs = prefs,
+                                item = PendingJourney(
+                                    subject = subject,
+                                    topic = topic,
+                                    startTimeMillis = startTimeMillis,
+                                    durationMin = durationMin,
+                                    durationSeconds = durationSeconds,
+                                    sessionType = sessionType,
+                                    note = note.trim(),
+                                    savedSessionId = ensuredId
+                                ),
+                                lastHandledStartTime = startTimeMillis
+                            )
+                            TimerService.resetState()
+                            finish()
+                        }
                     },
                     onDiscard = {
                         PendingJourneyStorage.remove(
@@ -123,7 +142,10 @@ class TimerCompletionActivity : ComponentActivity() {
                             lastHandledStartTime = startTimeMillis
                         )
                         TimerService.resetState()
-                        finish()
+                        lifecycleScope.launch {
+                            sessionRepository.deleteSessionById(savedSessionId)
+                            finish()
+                        }
                     }
                 )
             }

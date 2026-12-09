@@ -6,6 +6,7 @@ import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.ActivityLogEntity
 import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.BlockRunEntity
+import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,5 +193,52 @@ class Phase45SchedulingTest {
 
         val offDate = engine.activeBlockNow(listOf(tempBlock), utcMillis(2026, 12, 4, 10, 5), utc)
         assertNull(offDate)
+    }
+
+    @Test
+    fun `edited recurring block with preserved createdAt stays visible on earlier dates in month`() {
+        val editedBlock = TimeBlockEntity(
+            id = 201L,
+            name = "Evening Study (Edited)",
+            blockType = BlockType.DEEP_WORK.name,
+            daysOfWeek = "1,2,3,4,5,6,7",
+            specificDate = null,
+            startMinuteOfDay = 19 * 60,
+            endMinuteOfDay = 21 * 60,
+            isEnabled = true,
+            createdAt = utcMillis(2026, 12, 1, 9, 0)
+        )
+        val earlierInMonth = engine.blocksForDay(listOf(editedBlock), isoDayOfWeek = 3, targetDateKey = "2026-12-02")
+        assertEquals(1, earlierInMonth.size)
+        assertEquals("Evening Study (Edited)", earlierInMonth.first().name)
+    }
+
+    @Test
+    fun `findOverlap ignores non-window one-tap blocks`() {
+        val oneTapBlock = TimeBlockEntity(
+            id = 301L,
+            name = "Done Check",
+            blockType = BlockType.SHALLOW_WORK.name,
+            trackingMode = BlockTrackingMode.DONE_ONLY.name,
+            daysOfWeek = "1,2,3,4,5",
+            startMinuteOfDay = 10 * 60,
+            endMinuteOfDay = 10 * 60 + 15,
+            isEnabled = true
+        )
+        val windowBlock = TimeBlockEntity(
+            id = 302L,
+            name = "Deep Coding",
+            blockType = BlockType.DEEP_WORK.name,
+            trackingMode = BlockTrackingMode.WINDOW.name,
+            daysOfWeek = "1,2,3,4,5",
+            startMinuteOfDay = 9 * 60,
+            endMinuteOfDay = 11 * 60,
+            isEnabled = true
+        )
+        val overlap = engine.findOverlap(
+            candidate = oneTapBlock,
+            existing = listOf(windowBlock)
+        )
+        assertNull(overlap)
     }
 }

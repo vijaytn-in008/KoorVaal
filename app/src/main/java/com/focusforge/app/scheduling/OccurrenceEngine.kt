@@ -269,12 +269,14 @@ class OccurrenceEngine @Inject constructor() {
         existing: List<TimeBlockEntity>
     ): TimeBlockEntity? {
         if (!candidate.isEnabled || candidate.deleted) return null
+        if (candidate.trackingMode != com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW.name) return null
         val candSegments = expandToDaySegments(candidate)
         if (candSegments.isEmpty()) return null
 
         return existing.firstOrNull { other ->
             if (other.id != 0L && other.id == candidate.id) return@firstOrNull false
             if (!other.isEnabled || other.deleted) return@firstOrNull false
+            if (other.trackingMode != com.focusforge.app.data.local.entity.BlockTrackingMode.WINDOW.name) return@firstOrNull false
             val otherSegments = expandToDaySegments(other)
             candSegments.any { (day1, s1, e1) ->
                 otherSegments.any { (day2, s2, e2) ->

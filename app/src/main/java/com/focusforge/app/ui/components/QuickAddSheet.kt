@@ -29,6 +29,7 @@ import com.focusforge.app.data.local.dao.TaskDao
 import com.focusforge.app.data.local.entity.ActivityEntity
 import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.repository.DailyNotesStorage
 import com.focusforge.app.data.repository.TimeBlockRepository
@@ -60,7 +61,13 @@ class QuickAddViewModel @Inject constructor(
     private val occurrenceEngine: OccurrenceEngine
 ) : ViewModel() {
 
-    fun quickSave(kind: QuickAddKind, rawTitle: String, onDone: () -> Unit) {
+    fun quickSave(
+        kind: QuickAddKind,
+        rawTitle: String,
+        priority: TaskPriority = TaskPriority.PLAN,
+        groupName: String = "",
+        onDone: () -> Unit
+    ) {
         val title = rawTitle.trim()
         if (title.isEmpty()) return
         viewModelScope.launch {
@@ -71,7 +78,9 @@ class QuickAddViewModel @Inject constructor(
                     taskDao.insertTask(
                         TaskEntity(
                             title = title,
-                            dueDate = todayKey
+                            dueDate = todayKey,
+                            priority = priority.name,
+                            groupName = groupName.trim()
                         )
                     )
                 }
@@ -123,6 +132,8 @@ fun QuickAddBottomSheet(
     val context = androidx.compose.ui.platform.LocalContext.current
     var selectedKind by remember(initialKind) { mutableStateOf(initialKind) }
     var titleDraft by remember { mutableStateOf("") }
+    var selectedPriority by remember { mutableStateOf(TaskPriority.PLAN) }
+    var groupDraft by remember { mutableStateOf("") }
     var showFullNoteEditor by remember { mutableStateOf(false) }
 
     if (showFullNoteEditor) {
@@ -196,13 +207,42 @@ fun QuickAddBottomSheet(
             keyboardActions = KeyboardActions(
                 onDone = {
                     if (titleDraft.trim().isNotEmpty()) {
-                        viewModel.quickSave(selectedKind, titleDraft) {
+                        viewModel.quickSave(selectedKind, titleDraft, selectedPriority, groupDraft) {
                             onDismiss()
                         }
                     }
                 }
             )
         )
+
+        if (selectedKind == QuickAddKind.TASK) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TaskPriority.entries.forEach { pri ->
+                    ForgeChip(
+                        label = pri.shortLabel,
+                        selected = selectedPriority == pri,
+                        onClick = { selectedPriority = pri }
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                listOf("Work", "Study", "Personal", "Errands").forEach { grp ->
+                    ForgeChip(
+                        label = grp,
+                        selected = groupDraft == grp,
+                        onClick = { groupDraft = if (groupDraft == grp) "" else grp }
+                    )
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -233,7 +273,7 @@ fun QuickAddBottomSheet(
                 glow = true,
                 enabled = titleDraft.trim().isNotEmpty(),
                 onClick = {
-                    viewModel.quickSave(selectedKind, titleDraft) {
+                    viewModel.quickSave(selectedKind, titleDraft, selectedPriority, groupDraft) {
                         onDismiss()
                     }
                 },

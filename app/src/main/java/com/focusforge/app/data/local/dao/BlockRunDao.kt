@@ -17,8 +17,14 @@ interface BlockRunDao {
     @Query("SELECT * FROM block_runs WHERE deleted = 0 AND date >= :startDate AND date <= :endDate ORDER BY startedAt DESC")
     fun getRunsInDateRange(startDate: String, endDate: String): Flow<List<BlockRunEntity>>
 
-    @Query("SELECT * FROM block_runs WHERE blockId = :blockId AND date = :date AND deleted = 0 LIMIT 1")
+    @Query("SELECT * FROM block_runs WHERE blockId = :blockId AND date = :date AND deleted = 0 ORDER BY startedAt DESC LIMIT 1")
     suspend fun getRunForBlockOnDate(blockId: Long, date: String): BlockRunEntity?
+
+    @Query("SELECT * FROM block_runs WHERE blockId = :blockId AND date = :date AND (scheduledStartMinute = :startMinute OR scheduledStartMinute = -1) AND deleted = 0 ORDER BY startedAt DESC LIMIT 1")
+    suspend fun getRunForBlockWindow(blockId: Long, date: String, startMinute: Int): BlockRunEntity?
+
+    @Query("SELECT * FROM block_runs WHERE blockId = :blockId AND date = :date AND deleted = 0 ORDER BY startedAt DESC")
+    suspend fun getRunsForBlockOnDate(blockId: Long, date: String): List<BlockRunEntity>
 
     @Query("SELECT * FROM block_runs WHERE id = :id LIMIT 1")
     suspend fun getRunById(id: Long): BlockRunEntity?

@@ -178,15 +178,20 @@ fun DayDetailView(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(type.colorToken)
+                                val resolvedIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                                    storedKeyOrEmoji = customCat?.emoji ?: type.iconKey,
+                                    fallbackLabel = customCat?.name ?: block.name,
+                                    fallbackType = type
+                                )
+                                com.focusforge.app.ui.components.PremiumIconBadge(
+                                    entry = resolvedIcon,
+                                    tintOverride = if (customCat != null) resolvedIcon.tint else type.colorToken,
+                                    size = 28.dp,
+                                    iconSize = 16.dp
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "$displayEmoji $displayCategoryName",
+                                    text = displayCategoryName,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = type.colorToken
@@ -306,7 +311,7 @@ fun DayDetailView(
                                 }
                                 if (isThisBlockTimerRunning) {
                                     Text(
-                                        text = "⏱ Timer running for this block (Started)",
+                                        text = "Timer running for this block (Started)",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary

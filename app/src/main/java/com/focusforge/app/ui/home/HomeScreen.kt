@@ -1644,7 +1644,7 @@ fun HomeScreen(
                                 val allLogLines = buildList {
                                     if (shareOptions.showSections || shareOptions.showTimeBlocks) {
                                         selectedSessions.groupBy { it.subject }.forEach { (subj, list) ->
-                                            add("⚡ $subj (${TimeUtils.formatMinutesToDuration(list.sumOf { it.durationMin })})")
+                                            add("• $subj (${TimeUtils.formatMinutesToDuration(list.sumOf { it.durationMin })})")
                                         }
                                     }
                                     if (shareOptions.showTasks) {
@@ -2035,7 +2035,7 @@ fun HomeScreen(
                                     onClick = {
                                         selectedBlockLabels = if (isIncluded) selectedBlockLabels - blkLabel else selectedBlockLabels + blkLabel
                                     },
-                                    label = { Text("⏱ $blkLabel", maxLines = 1) },
+                                    label = { Text(blkLabel, maxLines = 1) },
                                     colors = chipColors
                                 )
                             }
@@ -3530,12 +3530,28 @@ private fun ActiveScheduleBlockCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${activeBlock.displayEmoji} NOW: ${activeBlock.displayCategoryName}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = accent
+                    val activeIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                        storedKeyOrEmoji = activeBlock.customCategory?.emoji ?: activeBlock.blockType.iconKey,
+                        fallbackLabel = activeBlock.displayCategoryName,
+                        fallbackType = activeBlock.blockType
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.focusforge.app.ui.components.PremiumIconBadge(
+                            entry = activeIcon,
+                            tintOverride = accent,
+                            size = 26.dp,
+                            iconSize = 15.dp
+                        )
+                        Text(
+                            text = "NOW • ${activeBlock.displayCategoryName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                    }
                     Text(
                         text = "${CalendarViewModel.formatMinutes(activeBlock.block.startMinuteOfDay)} – ${CalendarViewModel.formatMinutes(activeBlock.block.endMinuteOfDay)}",
                         style = MaterialTheme.typography.labelSmall,
@@ -3569,12 +3585,28 @@ private fun ActiveScheduleBlockCard(
                 if (activeBlock != null) {
                     Spacer(modifier = Modifier.height(10.dp))
                 }
-                Text(
-                    text = "⏭ NEXT: ${nextBlock.displayEmoji} ${nextBlock.block.name} at ${CalendarViewModel.formatMinutes(nextBlock.block.startMinuteOfDay)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                val nextIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                    storedKeyOrEmoji = nextBlock.customCategory?.emoji ?: nextBlock.blockType.iconKey,
+                    fallbackLabel = nextBlock.displayCategoryName,
+                    fallbackType = nextBlock.blockType
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = nextIcon.vector,
+                        contentDescription = null,
+                        tint = nextBlock.blockType.colorToken,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "NEXT: ${nextBlock.block.name} at ${CalendarViewModel.formatMinutes(nextBlock.block.startMinuteOfDay)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

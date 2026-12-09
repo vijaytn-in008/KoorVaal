@@ -460,4 +460,19 @@ class DayTimelineAggregatorTest {
         assertEquals(1, ActivityProgressCalculator.computeTotalSlips(badHabit, logs))
         assertEquals(1, ActivityProgressCalculator.computeTotalCleanDays(badHabit, logs))
     }
+
+    @Test
+    fun `premiumIconCatalog resolves stored icon keys, legacy emojis, and activity keywords`() {
+        val gym = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon("icon:gym")
+        assertEquals("gym", gym.key)
+
+        val legacyFocus = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon("🧠")
+        assertEquals("deep_focus", legacyFocus.key)
+
+        val keywordRun = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(null, "Morning Run")
+        assertEquals("run", keywordRun.key)
+
+        assertTrue(com.focusforge.app.ui.components.PremiumIconCatalog.habitTemplates.any { it.isQuitHabit })
+        assertTrue(com.focusforge.app.ui.components.PremiumIconCatalog.habitTemplates.any { !it.isQuitHabit })
+    }
 }

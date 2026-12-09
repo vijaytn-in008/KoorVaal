@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1220,17 +1221,24 @@ private fun ActivitiesListView(
                 else -> "Active $periodLabel"
             }
 
+            val actContext = androidx.compose.ui.platform.LocalContext.current
+            val actIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveForActivity(
+                context = actContext,
+                activityId = act.id,
+                name = act.name,
+                isQuitHabit = false
+            )
             val actFocusType = com.focusforge.app.scheduling.BlockType.fromStringOrDefault(act.focusType)
             val cardAccent = when {
                 isCompleted -> Emerald500
-                !isNotStarted -> actFocusType.colorToken
+                !isNotStarted -> actIcon.tint
                 else -> MaterialTheme.colorScheme.outline
             }
             ForgeCard(
                 accentColor = cardAccent,
                 borderColor = when {
                     isCompleted -> Emerald500.copy(alpha = 0.6f)
-                    !isNotStarted -> actFocusType.colorToken.copy(alpha = 0.5f)
+                    !isNotStarted -> actIcon.tint.copy(alpha = 0.5f)
                     else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
                 }
             ) {
@@ -1246,17 +1254,13 @@ private fun ActivitiesListView(
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = actFocusType.colorToken.copy(alpha = 0.16f)
-                            ) {
-                                Text(
-                                    text = actFocusType.emoji,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                            com.focusforge.app.ui.components.PremiumIconBadge(
+                                entry = actIcon,
+                                size = 38.dp,
+                                iconSize = 20.dp
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = act.name,
@@ -1264,9 +1268,9 @@ private fun ActivitiesListView(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "${actFocusType.displayName} • $periodLabel",
+                                    text = "${actFocusType.displayName} • ${actIcon.group.title} • $periodLabel",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = actFocusType.colorToken
+                                    color = actIcon.tint
                                 )
                             }
                         }
@@ -1299,7 +1303,7 @@ private fun ActivitiesListView(
 
                     if (act.location.isNotBlank()) {
                         Text(
-                            text = "📍 ${act.location}",
+                            text = "Place: ${act.location}",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -1519,7 +1523,24 @@ private fun PrivateHabitVaultDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    val quitIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveForActivity(
+                                        context = androidx.compose.ui.platform.LocalContext.current,
+                                        activityId = act.id,
+                                        name = act.name,
+                                        isQuitHabit = true
+                                    )
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        com.focusforge.app.ui.components.PremiumIconBadge(
+                                            entry = quitIcon,
+                                            tintOverride = accent,
+                                            size = 36.dp,
+                                            iconSize = 18.dp
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             text = act.name,
                                             style = MaterialTheme.typography.titleMedium,
@@ -1540,6 +1561,7 @@ private fun PrivateHabitVaultDialog(
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
                                     }
                                     Row {
                                         IconButton(onClick = { onEditActivity(act) }) {
@@ -1829,7 +1851,17 @@ private fun SleepCompletionDialog(
 
     AlertDialog(
         onDismissRequest = onSkip,
-        title = { Text("🌙 Good morning") },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.WbSunny,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text("Good morning")
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Did you complete your sleep as scheduled?")

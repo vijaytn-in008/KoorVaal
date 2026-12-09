@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -933,6 +934,18 @@ private fun AnytimeActivityProgressChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val actIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveForActivity(
+                context = LocalContext.current,
+                activityId = item.activity.id,
+                name = item.activity.name,
+                isQuitHabit = false
+            )
+            Icon(
+                imageVector = actIcon.vector,
+                contentDescription = actIcon.label,
+                tint = actIcon.tint,
+                modifier = Modifier.size(16.dp)
+            )
             if (!isReadOnly) {
                 Text(
                     text = if (item.isMinutes) "+15m" else "+1",
@@ -1185,7 +1198,17 @@ private fun TimelineBlockRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(text = item.categoryEmoji, fontSize = 15.sp)
+                        val iconEntry = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                            storedKeyOrEmoji = item.categoryEmoji,
+                            fallbackLabel = item.categoryName,
+                            fallbackType = item.blockType
+                        )
+                        com.focusforge.app.ui.components.PremiumIconBadge(
+                            entry = iconEntry,
+                            tintOverride = if (item.categoryName == item.blockType.displayName) accent else iconEntry.tint,
+                            size = 24.dp,
+                            iconSize = 14.dp
+                        )
                         Text(
                             text = item.categoryName.uppercase(),
                             style = MaterialTheme.typography.labelSmall,
@@ -1273,7 +1296,7 @@ private fun TimelineBlockRow(
                                 BlockTrackingMode.START_ONLY -> {
                                     val started = (item.run?.startedAt ?: 0L) > 0L
                                     ForgeActionPill(
-                                        text = if (started) "Started Today • Tap Now" else "▶ Tap Start Now",
+                                        text = if (started) "Started Today • Tap Now" else "Tap Start Now",
                                         isPrimary = !started,
                                         accentColor = Amber500,
                                         onClick = {
@@ -1282,13 +1305,13 @@ private fun TimelineBlockRow(
                                         }
                                     )
                                     ForgeActionPill(
-                                        text = "🕒 Actual Time",
+                                        text = "Actual Time",
                                         isPrimary = false,
                                         accentColor = accent,
                                         onClick = { onPickActualTime(false) }
                                     )
                                     ForgeActionPill(
-                                        text = "⏱ Timer",
+                                        text = "Start Timer",
                                         isPrimary = false,
                                         accentColor = accent,
                                         onClick = onStart
@@ -1305,7 +1328,7 @@ private fun TimelineBlockRow(
                                 BlockTrackingMode.DONE_ONLY -> {
                                     val doneLogged = item.run?.endedAt != null
                                     ForgeActionPill(
-                                        text = if (doneLogged) "✓ Done Today • Re-log" else "✓ Tap Done Now",
+                                        text = if (doneLogged) "Done Today • Re-log" else "Tap Done Now",
                                         isPrimary = !doneLogged,
                                         accentColor = Emerald500,
                                         onClick = {
@@ -1314,20 +1337,20 @@ private fun TimelineBlockRow(
                                         }
                                     )
                                     ForgeActionPill(
-                                        text = "🕒 Actual Time",
+                                        text = "Actual Time",
                                         isPrimary = false,
                                         accentColor = accent,
                                         onClick = { onPickActualTime(true) }
                                     )
                                     ForgeActionPill(
-                                        text = "⏱ Timer",
+                                        text = "Start Timer",
                                         isPrimary = false,
                                         accentColor = accent,
                                         onClick = onStart
                                     )
                                     if (block.allowPartialAndSkip) {
                                         ForgeActionPill(
-                                            text = "◐ Partial",
+                                            text = "Partial",
                                             isPrimary = !item.isSkipped && item.attendance == BlockAttendance.PARTLY,
                                             accentColor = Amber500,
                                             onClick = { onSetStatus(BlockAttendance.PARTLY) }
@@ -1342,7 +1365,7 @@ private fun TimelineBlockRow(
                                 }
                                 BlockTrackingMode.WINDOW -> {
                                     ForgeActionPill(
-                                        text = "✓ Done",
+                                        text = "Done",
                                         isPrimary = !item.isSkipped && item.attendance == BlockAttendance.ATTENDED,
                                         accentColor = Emerald500,
                                         onClick = {
@@ -1351,7 +1374,7 @@ private fun TimelineBlockRow(
                                         }
                                     )
                                     ForgeActionPill(
-                                        text = "◐ Partial",
+                                        text = "Partial",
                                         isPrimary = !item.isSkipped && item.attendance == BlockAttendance.PARTLY,
                                         accentColor = Amber500,
                                         onClick = {
@@ -1370,7 +1393,7 @@ private fun TimelineBlockRow(
                                     )
                                     if (item.isNow) {
                                         ForgeActionPill(
-                                            text = "▶ Start",
+                                            text = "Start Timer",
                                             isPrimary = true,
                                             accentColor = accent,
                                             onClick = onStart
@@ -1749,7 +1772,7 @@ private fun TimelineDetailBottomSheet(
     val (title, subtitle, accent) = when (target) {
         is SheetTarget.BlockTarget -> Triple(
             target.item.segment.block.name,
-            "${target.item.categoryEmoji} ${target.item.categoryName} • ${DayTimelineAggregator.formatMinute(target.item.segment.startMinute, is24Hour)} – ${DayTimelineAggregator.formatMinute(target.item.segment.endMinute, is24Hour)}",
+            "${target.item.categoryName} • ${DayTimelineAggregator.formatMinute(target.item.segment.startMinute, is24Hour)} – ${DayTimelineAggregator.formatMinute(target.item.segment.endMinute, is24Hour)}",
             target.item.blockType.colorToken
         )
         is SheetTarget.TaskTarget -> Triple(
@@ -1822,7 +1845,7 @@ private fun TimelineDetailBottomSheet(
                             modifier = Modifier.fillMaxWidth()
                         )
                         ForgeActionPill(
-                            text = "🕒 Pick Actual Time Started",
+                            text = "Pick Actual Time Started",
                             accentColor = accent,
                             onClick = { onPickActualTime(block, false) }
                         )
@@ -1836,7 +1859,7 @@ private fun TimelineDetailBottomSheet(
                             modifier = Modifier.fillMaxWidth()
                         )
                         ForgeActionPill(
-                            text = "🕒 Pick Actual Done Time",
+                            text = "Pick Actual Done Time",
                             accentColor = accent,
                             onClick = { onPickActualTime(block, true) }
                         )

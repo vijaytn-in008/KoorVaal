@@ -31,12 +31,12 @@ enum class BlockingProfile {
  * Informational app category tags shown in App Shield.
  */
 enum class AppCategoryTag(val displayName: String, val badgeText: String) {
-    SHORT_VIDEO("Short-video", "⚡ Short-video"),
-    GAMES("Games", "🎮 Game"),
-    SOCIAL("Social", "📱 Social"),
-    ENTERTAINMENT("Entertainment", "🎬 Media"),
-    PRODUCTIVITY("Productivity", "💼 Work"),
-    OTHER("Other", "📦 Other")
+    SHORT_VIDEO("Short-video", "Short-video"),
+    GAMES("Games", "Game"),
+    SOCIAL("Social", "Social"),
+    ENTERTAINMENT("Entertainment", "Media"),
+    PRODUCTIVITY("Productivity", "Work"),
+    OTHER("Other", "Other")
 }
 
 /**

@@ -301,7 +301,12 @@ fun WeeklyCalendarView(
                                             cluster.items.forEach { (seg, lane) ->
                                                 val block = seg.block
                                                 val type = BlockType.fromStringOrDefault(block.blockType)
-                                                val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
+                                                val catEntity = block.customCategoryId?.let { customCategories[it] }
+                                                val blkIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                                                    storedKeyOrEmoji = catEntity?.emoji ?: type.iconKey,
+                                                    fallbackLabel = catEntity?.name ?: block.name,
+                                                    fallbackType = type
+                                                )
                                                 val topDp = hourHeight * (seg.startMinute / 60f)
                                                 val heightDp = (hourHeight * ((seg.endMinute - seg.startMinute) / 60f))
                                                     .coerceAtLeast(24.dp)
@@ -324,15 +329,28 @@ fun WeeklyCalendarView(
                                                         modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
                                                         verticalArrangement = Arrangement.Top
                                                     ) {
-                                                        Text(
-                                                            text = if (cluster.laneCount == 1) "$emoji ${block.name}" else emoji,
-                                                            fontSize = if (cluster.laneCount == 1) 10.sp else 11.sp,
-                                                            lineHeight = 11.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = Color.White,
-                                                            maxLines = if (heightDp >= 44.dp) 2 else 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            androidx.compose.material3.Icon(
+                                                                imageVector = blkIcon.vector,
+                                                                contentDescription = block.name,
+                                                                tint = Color.White,
+                                                                modifier = Modifier.size(11.dp)
+                                                            )
+                                                            if (cluster.laneCount == 1) {
+                                                                Text(
+                                                                    text = block.name,
+                                                                    fontSize = 10.sp,
+                                                                    lineHeight = 11.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = Color.White,
+                                                                    maxLines = if (heightDp >= 44.dp) 2 else 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
                                                         if (cluster.laneCount == 1 && heightDp >= 42.dp) {
                                                             Text(
                                                                 text = formatMinuteLabel(seg.startMinute, is24HourDevice),
@@ -355,7 +373,12 @@ fun WeeklyCalendarView(
                                             primaryItems.forEach { (seg, _) ->
                                                 val block = seg.block
                                                 val type = BlockType.fromStringOrDefault(block.blockType)
-                                                val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
+                                                val catEntity = block.customCategoryId?.let { customCategories[it] }
+                                                val blkIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                                                    storedKeyOrEmoji = catEntity?.emoji ?: type.iconKey,
+                                                    fallbackLabel = catEntity?.name ?: block.name,
+                                                    fallbackType = type
+                                                )
                                                 val topDp = hourHeight * (seg.startMinute / 60f)
                                                 val heightDp = (hourHeight * ((seg.endMinute - seg.startMinute) / 60f))
                                                     .coerceAtLeast(26.dp)
@@ -377,10 +400,11 @@ fun WeeklyCalendarView(
                                                         modifier = Modifier.padding(2.dp),
                                                         contentAlignment = Alignment.TopCenter
                                                     ) {
-                                                        Text(
-                                                            text = emoji,
-                                                            fontSize = 11.sp,
-                                                            maxLines = 1
+                                                        androidx.compose.material3.Icon(
+                                                            imageVector = blkIcon.vector,
+                                                            contentDescription = block.name,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp)
                                                         )
                                                     }
                                                 }
@@ -474,7 +498,12 @@ fun WeeklyCalendarView(
                     ) { seg ->
                         val block = seg.block
                         val type = BlockType.fromStringOrDefault(block.blockType)
-                        val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
+                        val catEntity = block.customCategoryId?.let { customCategories[it] }
+                        val blkIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                            storedKeyOrEmoji = catEntity?.emoji ?: type.iconKey,
+                            fallbackLabel = catEntity?.name ?: block.name,
+                            fallbackType = type
+                        )
                         Surface(
                             onClick = {
                                 clusterModalState = null
@@ -490,7 +519,12 @@ fun WeeklyCalendarView(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(emoji, fontSize = 18.sp)
+                                com.focusforge.app.ui.components.PremiumIconBadge(
+                                    entry = blkIcon,
+                                    tintOverride = if (catEntity != null) blkIcon.tint else type.colorToken,
+                                    size = 32.dp,
+                                    iconSize = 18.dp
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = block.name,

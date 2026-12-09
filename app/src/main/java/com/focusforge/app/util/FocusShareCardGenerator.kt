@@ -413,7 +413,7 @@ object FocusShareCardGenerator {
                 }
                 if (options.showTimeBlocks && completedBlockLabels.isNotEmpty()) {
                     completedBlockLabels.forEach { blockLabel ->
-                        add(Triple("⏱ $blockLabel", "Block", Color.parseColor("#38BDF8")))
+                        add(Triple("• $blockLabel", "Block", Color.parseColor("#38BDF8")))
                     }
                 }
             }
@@ -442,7 +442,7 @@ object FocusShareCardGenerator {
                 badActivitySummaries.forEach { (label, isClean) ->
                     add(
                         Triple(
-                            if (isClean) "🛡 $label" else "⚠ $label",
+                            if (isClean) "✓ $label" else "! $label",
                             if (isClean) "Clean" else "Slip",
                             if (isClean) Color.parseColor("#34D399") else Color.parseColor("#F87171")
                         )
@@ -516,7 +516,7 @@ object FocusShareCardGenerator {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        canvas.drawText("🛡 App & DNS Shield   •   ⏱ Focus Timer   •   📅 Smart Blocks & Streaks", width / 2f, 1254f, capPaint)
+        canvas.drawText("App & DNS Shield   •   Focus Timer   •   Smart Blocks & Streaks", width / 2f, 1254f, capPaint)
 
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#94A3B8")

@@ -1,6 +1,13 @@
 package com.focusforge.app.scheduling
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Checklist
+import androidx.compose.material.icons.outlined.Coffee
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.focusforge.app.data.model.BlockingProfile
 import com.focusforge.app.ui.theme.Amber500
 import com.focusforge.app.ui.theme.Emerald500
@@ -8,12 +15,13 @@ import com.focusforge.app.ui.theme.Indigo500
 import com.focusforge.app.ui.theme.Slate500
 
 /**
- * Defines the four calendar block categories and their default enforcement policies
+ * Defines the five calendar block categories and their default enforcement policies
  * across App Shield, DNS filtering, Timer suggestions, and Notification silencing.
  */
 enum class BlockType(
     val displayName: String,
     val emoji: String,
+    val iconKey: String,
     val defaultShieldProfile: BlockingProfile,
     val defaultDnsDistraction: Boolean,
     val defaultDnsAdultExtended: Boolean,
@@ -23,7 +31,8 @@ enum class BlockType(
 ) {
     DEEP_WORK(
         displayName = "Deep Focus",
-        emoji = "🧠",
+        emoji = "Deep",
+        iconKey = "deep_focus",
         defaultShieldProfile = BlockingProfile.STRICT,
         defaultDnsDistraction = true,
         defaultDnsAdultExtended = false,
@@ -33,7 +42,8 @@ enum class BlockType(
     ),
     SHALLOW_WORK(
         displayName = "Shallow Focus",
-        emoji = "📋",
+        emoji = "Shallow",
+        iconKey = "shallow_focus",
         defaultShieldProfile = BlockingProfile.RELAXED,
         defaultDnsDistraction = false,
         defaultDnsAdultExtended = false,
@@ -43,7 +53,8 @@ enum class BlockType(
     ),
     BREAK(
         displayName = "Deep Breaks",
-        emoji = "☕",
+        emoji = "Break",
+        iconKey = "break_coffee",
         defaultShieldProfile = BlockingProfile.OFF,
         defaultDnsDistraction = false,
         defaultDnsAdultExtended = false,
@@ -53,7 +64,8 @@ enum class BlockType(
     ),
     SHORT_BREAK(
         displayName = "Short Break",
-        emoji = "⚡",
+        emoji = "Quick",
+        iconKey = "short_break",
         defaultShieldProfile = BlockingProfile.OFF,
         defaultDnsDistraction = false,
         defaultDnsAdultExtended = false,
@@ -63,7 +75,8 @@ enum class BlockType(
     ),
     SLEEP(
         displayName = "Sleep",
-        emoji = "🌙",
+        emoji = "Sleep",
+        iconKey = "sleep",
         defaultShieldProfile = BlockingProfile.STRICT,
         defaultDnsDistraction = true,
         defaultDnsAdultExtended = true,
@@ -71,6 +84,14 @@ enum class BlockType(
         defaultDndEnabled = true,
         colorToken = Indigo500
     );
+
+    fun iconVector(): ImageVector = when (this) {
+        DEEP_WORK -> Icons.Outlined.Psychology
+        SHALLOW_WORK -> Icons.Outlined.Checklist
+        BREAK -> Icons.Outlined.Coffee
+        SHORT_BREAK -> Icons.Outlined.Bolt
+        SLEEP -> Icons.Outlined.NightsStay
+    }
 
     companion object {
         fun fromStringOrDefault(raw: String?): BlockType {

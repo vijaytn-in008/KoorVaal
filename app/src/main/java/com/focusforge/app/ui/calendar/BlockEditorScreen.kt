@@ -687,6 +687,48 @@ private fun ActivityCreationForm(
     onUpdate: ((ActivityDraftState) -> ActivityDraftState) -> Unit
 ) {
     var showReminderPicker by remember { mutableStateOf(false) }
+    var showIconPicker by remember { mutableStateOf(false) }
+    var showHabitLibrary by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val resolvedActIcon = remember(state.iconKey, state.name, state.goalType) {
+        com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+            storedKeyOrEmoji = state.iconKey.takeIf { it.isNotBlank() },
+            fallbackLabel = state.name
+        ).let { base ->
+            if (state.iconKey.isBlank() && state.goalType == ActivityGoalType.AVOID_ZERO) {
+                com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon("quit_block", state.name)
+            } else base
+        }
+    }
+
+    if (showIconPicker) {
+        com.focusforge.app.ui.components.PremiumIconPickerDialog(
+            initialIconKey = resolvedActIcon.key,
+            onSelect = { entry ->
+                showIconPicker = false
+                onUpdate { it.copy(iconKey = entry.key) }
+            },
+            onDismiss = { showIconPicker = false }
+        )
+    }
+
+    if (showHabitLibrary) {
+        com.focusforge.app.ui.components.HabitLibraryPickerDialog(
+            onPickTemplate = { tpl ->
+                showHabitLibrary = false
+                onUpdate {
+                    it.copy(
+                        name = tpl.title,
+                        iconKey = tpl.iconKey,
+                        goalType = tpl.goalType,
+                        goalValue = tpl.goalValue,
+                        focusType = if (tpl.isQuitHabit) BlockType.DEEP_WORK else it.focusType
+                    )
+                }
+            },
+            onDismiss = { showHabitLibrary = false }
+        )
+    }
 
     if (showReminderPicker) {
         TimePickerDialog(
@@ -717,15 +759,11 @@ private fun ActivityCreationForm(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = if (state.goalType == ActivityGoalType.AVOID_ZERO) Icons.Default.Lock else Icons.Default.Bolt,
-                contentDescription = null,
-                tint = if (state.goalType == ActivityGoalType.AVOID_ZERO) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    com.focusforge.app.ui.theme.Emerald500
-                },
-                modifier = Modifier.size(20.dp)
+            com.focusforge.app.ui.components.PremiumIconBadge(
+                entry = resolvedActIcon,
+                size = 38.dp,
+                iconSize = 20.dp,
+                modifier = Modifier.clickable { showIconPicker = true }
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -735,39 +773,64 @@ private fun ActivityCreationForm(
                 )
                 Text(
                     text = if (state.goalType == ActivityGoalType.AVOID_ZERO) {
-                        "Private Vault Habit • Supports Clean Day, Resisted & Slip logs"
+                        "Private Vault Habit • Clean Day, Resisted & Slip logs"
                     } else {
-                        "${state.focusType.emoji} ${state.focusType.displayName} • Goal: ${state.goalValue} (${state.goalType.name.lowercase().replace('_', ' ')})"
+                        "${state.focusType.displayName} • Goal: ${state.goalValue} (${state.goalType.name.lowercase().replace('_', ' ')})"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            TextButton(onClick = { showHabitLibrary = true }) {
+                Text("Library")
+            }
         }
     }
 
-    OutlinedTextField(
-        value = state.name,
-        onValueChange = { valStr -> onUpdate { it.copy(name = valStr) } },
-        label = { Text("Name") },
-        placeholder = { Text("e.g., Reading, Exercise, Piano") },
-        trailingIcon = {
-            if (state.name.isNotBlank()) {
-                IconButton(
-                    onClick = {
-                        val trimmed = state.name.trim()
-                        if (trimmed.isNotEmpty()) {
-                            onUpdate { it.copy(extraNames = it.extraNames + trimmed, name = "") }
-                        }
-                    }
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add another activity")
-                }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = { showIconPicker = true },
+            shape = RoundedCornerShape(12.dp),
+            color = resolvedActIcon.tint.copy(alpha = 0.12f),
+            border = BorderStroke(1.dp, resolvedActIcon.tint.copy(alpha = 0.35f)),
+            modifier = Modifier.size(54.dp)
+        ) {
+            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = resolvedActIcon.vector,
+                    contentDescription = "Choose icon",
+                    tint = resolvedActIcon.tint,
+                    modifier = Modifier.size(24.dp)
+                )
             }
-        },
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    )
+        }
+        OutlinedTextField(
+            value = state.name,
+            onValueChange = { valStr -> onUpdate { it.copy(name = valStr) } },
+            label = { Text("Name") },
+            placeholder = { Text("e.g., Reading, Exercise, Gym") },
+            trailingIcon = {
+                if (state.name.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            val trimmed = state.name.trim()
+                            if (trimmed.isNotEmpty()) {
+                                onUpdate { it.copy(extraNames = it.extraNames + trimmed, name = "") }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add another activity")
+                    }
+                }
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.weight(1f)
+        )
+    }
 
     if (state.extraNames.isNotEmpty()) {
         FlowRow(
@@ -1115,6 +1178,12 @@ private fun EventCreationForm(
 
     // Visual Time-Block Summary Cue
     val previewColor = state.blockType.colorToken
+    val customCatSelected = state.customCategoryId?.let { id -> customCategories.firstOrNull { it.id == id } }
+    val previewIconEntry = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+        storedKeyOrEmoji = customCatSelected?.emoji ?: state.blockType.iconKey,
+        fallbackLabel = customCatSelected?.name ?: state.name,
+        fallbackType = state.blockType
+    )
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = previewColor.copy(alpha = 0.13f),
@@ -1126,7 +1195,12 @@ private fun EventCreationForm(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(text = state.blockType.emoji, style = MaterialTheme.typography.titleMedium)
+            com.focusforge.app.ui.components.PremiumIconBadge(
+                entry = previewIconEntry,
+                tintOverride = if (customCatSelected != null) previewIconEntry.tint else previewColor,
+                size = 34.dp,
+                iconSize = 18.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = state.name.ifBlank { state.blockType.displayName },
@@ -1222,9 +1296,15 @@ private fun EventCreationForm(
                 ) {
                     Column(
                         modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(type.emoji, style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            imageVector = type.iconVector(),
+                            contentDescription = type.displayName,
+                            tint = type.colorToken,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
                             text = type.displayName,
                             style = MaterialTheme.typography.labelSmall,
@@ -1236,23 +1316,33 @@ private fun EventCreationForm(
             }
             customCategories.forEach { cat ->
                 val selected = state.customCategoryId == cat.id
+                val catIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                    storedKeyOrEmoji = cat.emoji,
+                    fallbackLabel = cat.name
+                )
                 Surface(
                     modifier = Modifier.combinedClickable(
                         onClick = { onUpdate { it.copy(customCategoryId = cat.id) } },
                         onLongClick = { onOpenCustomCategoryDialog(cat) }
                     ),
                     shape = RoundedCornerShape(12.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    color = if (selected) catIcon.tint.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                     border = BorderStroke(
                         width = if (selected) 2.dp else 1.dp,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        color = if (selected) catIcon.tint else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
                     )
                 ) {
                     Column(
                         modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(cat.emoji, style = MaterialTheme.typography.titleMedium)
+                        Icon(
+                            imageVector = catIcon.vector,
+                            contentDescription = cat.name,
+                            tint = catIcon.tint,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
                             text = cat.name,
                             style = MaterialTheme.typography.labelSmall,
@@ -1930,7 +2020,15 @@ private fun FocusTypeSelector(
                 FilterChip(
                     selected = selected == ft,
                     onClick = { onSelect(ft) },
-                    label = { Text("${ft.emoji} ${ft.displayName}") }
+                    leadingIcon = {
+                        Icon(
+                            imageVector = ft.iconVector(),
+                            contentDescription = null,
+                            tint = ft.colorToken,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(ft.displayName) }
                 )
             }
         }
@@ -2272,7 +2370,16 @@ private fun CreateOrEditCustomCategoryDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember(editing) { mutableStateOf(editing?.name ?: "") }
-    var emoji by remember(editing) { mutableStateOf(editing?.emoji ?: "📌") }
+    var iconKey by remember(editing) {
+        mutableStateOf(
+            com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                editing?.emoji,
+                editing?.name.orEmpty()
+            ).key
+        )
+    }
+    var showIconPicker by remember { mutableStateOf(false) }
+    val selectedIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(iconKey, name)
     var profile by remember(editing) {
         mutableStateOf(
             editing?.defaultShieldProfile?.let { raw -> BlockingProfile.entries.firstOrNull { it.name == raw } }
@@ -2283,19 +2390,42 @@ private fun CreateOrEditCustomCategoryDialog(
     var timerAuto by remember(editing) { mutableStateOf(editing?.defaultTimerAutoSuggest ?: true) }
     var dnd by remember(editing) { mutableStateOf(editing?.defaultDndEnabled ?: false) }
 
+    if (showIconPicker) {
+        com.focusforge.app.ui.components.PremiumIconPickerDialog(
+            initialIconKey = iconKey,
+            onSelect = { entry ->
+                iconKey = entry.key
+                showIconPicker = false
+            },
+            onDismiss = { showIconPicker = false }
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (editing == null) "New Custom Category" else "Edit Custom Category") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = emoji,
-                        onValueChange = { emoji = it.take(4) },
-                        label = { Text("Emoji") },
-                        singleLine = true,
-                        modifier = Modifier.width(80.dp)
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { showIconPicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = selectedIcon.tint.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, selectedIcon.tint.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = selectedIcon.vector,
+                                contentDescription = "Choose category icon",
+                                tint = selectedIcon.tint,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -2303,6 +2433,12 @@ private fun CreateOrEditCustomCategoryDialog(
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
+                }
+                TextButton(
+                    onClick = { showIconPicker = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                ) {
+                    Text("Change Icon (${selectedIcon.label})")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BlockingProfile.entries.forEach { p ->
@@ -2333,7 +2469,17 @@ private fun CreateOrEditCustomCategoryDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(editing?.id ?: 0L, name, emoji, profile, dnsDistraction, timerAuto, dnd) },
+                onClick = {
+                    onConfirm(
+                        editing?.id ?: 0L,
+                        name,
+                        com.focusforge.app.ui.components.PremiumIconCatalog.toStoredKey(iconKey),
+                        profile,
+                        dnsDistraction,
+                        timerAuto,
+                        dnd
+                    )
+                },
                 enabled = name.isNotBlank()
             ) {
                 Text(if (editing == null) "Create" else "Update")

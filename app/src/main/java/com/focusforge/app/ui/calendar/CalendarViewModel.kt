@@ -126,6 +126,7 @@ data class ActivityDraftState(
     val goalType: ActivityGoalType = ActivityGoalType.TIMES_PER_WEEK,
     val goalValue: Int = 3,
     val focusType: BlockType = BlockType.DEEP_WORK,
+    val iconKey: String = "",
     val selectedBlockedApps: Set<String> = emptySet(),
     val nextSteps: String = "",
     val location: String = "",
@@ -767,7 +768,7 @@ class CalendarViewModel @Inject constructor(
             val entity = CustomBlockCategoryEntity(
                 id = editingId,
                 name = trimmed,
-                emoji = emoji.ifBlank { "📌" },
+                emoji = emoji.ifBlank { com.focusforge.app.ui.components.PremiumIconCatalog.toStoredKey("goals") },
                 defaultShieldProfile = shieldProfile.name,
                 defaultDnsDistraction = dnsDistraction,
                 defaultTimerAutoSuggest = timerAutoSuggest,
@@ -1004,7 +1005,12 @@ class CalendarViewModel @Inject constructor(
                         location = a.location.trim()
                     )
                 )
-                if (idx == 0) firstActId = actId
+                if (idx == 0) {
+                    firstActId = actId
+                    if (a.iconKey.isNotBlank()) {
+                        com.focusforge.app.ui.components.ItemIconStorage.setActivityIconKey(context, actId, a.iconKey)
+                    }
+                }
                 if (idx == 0 && a.scheduleAsTimeBlock && a.blockStartMinute != a.blockEndMinute && a.selectedDays.isNotEmpty()) {
                     val actBlock = TimeBlockEntity(
                         name = actName,
@@ -1570,6 +1576,7 @@ class CalendarViewModel @Inject constructor(
                 goalType = gt,
                 goalValue = activity.goalValue ?: 3,
                 focusType = ft,
+                iconKey = com.focusforge.app.ui.components.ItemIconStorage.getActivityIconKey(context, activity.id).orEmpty(),
                 selectedBlockedApps = appPkgs,
                 nextSteps = activity.nextSteps,
                 location = activity.location

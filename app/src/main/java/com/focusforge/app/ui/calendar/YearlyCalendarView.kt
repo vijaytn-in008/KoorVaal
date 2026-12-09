@@ -292,7 +292,7 @@ fun YearlyCalendarView(
                     }
                 }
                 Text(
-                    text = "⏱ ${timerActiveDays}d • 📅 ${blockActiveDays}d • ✓ ${otherActiveDays}d",
+                    text = "${timerActiveDays}d timer • ${blockActiveDays}d blocks • ${otherActiveDays}d logs",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -528,7 +528,7 @@ fun YearlyCalendarView(
                                     }
                                 }
                                 Text(
-                                    text = "${yrFocusMin}m • ⏱${yrTimerDays}d • 📅${yrBlockDays}d  ›",
+                                    text = "${yrFocusMin}m • ${yrTimerDays}d timer • ${yrBlockDays}d blocks ›",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

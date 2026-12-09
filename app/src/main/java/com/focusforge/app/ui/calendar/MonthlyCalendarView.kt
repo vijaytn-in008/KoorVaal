@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -294,10 +295,11 @@ fun MonthlyCalendarView(
                                         SkippedBlockStorage.isDaySkipped(ctx, cellDateKey)
                                     }
                                     if (isCellDaySkipped) {
-                                        Text(
-                                            text = "⏭",
-                                            fontSize = 9.sp,
-                                            color = MaterialTheme.colorScheme.error
+                                        Icon(
+                                            imageVector = Icons.Outlined.SkipNext,
+                                            contentDescription = "Skipped",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(12.dp)
                                         )
                                     } else if (dayBlocks.isNotEmpty()) {
                                         Row(
@@ -455,18 +457,22 @@ fun MonthlyCalendarView(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(4.dp)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(type.colorToken)
+                                val catEntity = block.customCategoryId?.let { customCategories[it] }
+                                val blkIcon = com.focusforge.app.ui.components.PremiumIconCatalog.resolveIcon(
+                                    storedKeyOrEmoji = catEntity?.emoji ?: type.iconKey,
+                                    fallbackLabel = catEntity?.name ?: block.name,
+                                    fallbackType = type
+                                )
+                                com.focusforge.app.ui.components.PremiumIconBadge(
+                                    entry = blkIcon,
+                                    tintOverride = if (catEntity != null) blkIcon.tint else type.colorToken,
+                                    size = 32.dp,
+                                    iconSize = 18.dp
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    val emoji = block.customCategoryId?.let { customCategories[it]?.emoji } ?: type.emoji
                                     Text(
-                                        text = "$emoji ${block.name}",
+                                        text = block.name,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,

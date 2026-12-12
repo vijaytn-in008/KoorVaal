@@ -40,10 +40,11 @@ object TaskFilterEngine {
     /**
      * Today's Scheduled & Recurring tasks:
      * - Tasks due/scheduled TODAY (shown whether open or completed today)
-     * - Overdue tasks (`dueDate < todayKey`) ONLY while still incomplete (`status != DONE`)
+     * - Incomplete (`status != DONE`) non-someday tasks with a deadline on another day
+     *   (overdue past deadlines OR upcoming deadlines over other days)
      * - Recurring tasks active on `todayIso`
-     * - NEVER shows future-due tasks (`dueDate > todayKey`), even if checked off early today,
-     *   and NEVER shows Inbox (`dueDate == null`) here (Inbox has its own section when open).
+     * - Excludes completed tasks whose due/scheduled date belongs to another day,
+     *   and excludes Inbox (`dueDate == null && scheduledDate == null`), which renders in its own section.
      */
     fun isTodayScheduledOrRecurring(
         task: TaskEntity,
@@ -53,9 +54,9 @@ object TaskFilterEngine {
         if (task.deleted || task.isSomeday) return false
         val isDone = task.status == TaskStatus.DONE.name
         val isDueOrSchedToday = task.dueDate == todayKey || task.scheduledDate == todayKey
-        val isOverdueOpen = !isDone && !task.isRecurring && task.dueDate != null && task.dueDate < todayKey
+        val hasOpenDeadlineOtherDay = !isDone && !task.isRecurring && (task.dueDate != null || task.scheduledDate != null)
         val isRecurringToday = task.isRecurring && todayIso in task.parsedRecurringDays()
-        return isDueOrSchedToday || isOverdueOpen || isRecurringToday
+        return isDueOrSchedToday || hasOpenDeadlineOtherDay || isRecurringToday
     }
 
     /**

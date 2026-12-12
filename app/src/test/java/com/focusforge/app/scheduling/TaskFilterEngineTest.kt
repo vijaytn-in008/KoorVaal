@@ -13,20 +13,22 @@ class TaskFilterEngineTest {
     private val todayIso = 6 // Saturday
 
     @Test
-    fun todayExcludesFutureDueTasksEvenWhenCompletedAndExcludesCompletedInbox() {
-        val futureOpen = TaskEntity(id = 1, title = "Future open", dueDate = "2026-12-15", status = TaskStatus.OPEN.name)
-        val futureDone = TaskEntity(id = 2, title = "Future done early", dueDate = "2026-12-15", status = TaskStatus.DONE.name, doneAt = 1_700_000_000_000L)
+    fun todayShowsIncompleteOtherDayDeadlinesAndTodayTasksButExcludesCompletedOtherDayAndCompletedInbox() {
+        val futureOpen = TaskEntity(id = 1, title = "Future deadline open", dueDate = "2026-12-15", status = TaskStatus.OPEN.name)
+        val futureDone = TaskEntity(id = 2, title = "Future deadline done", dueDate = "2026-12-15", status = TaskStatus.DONE.name, doneAt = 1_700_000_000_000L)
         val todayOpen = TaskEntity(id = 3, title = "Due today open", dueDate = todayKey, status = TaskStatus.OPEN.name)
         val todayDone = TaskEntity(id = 4, title = "Due today done", dueDate = todayKey, status = TaskStatus.DONE.name, doneAt = 1_700_000_000_000L)
         val overdueOpen = TaskEntity(id = 5, title = "Overdue open", dueDate = "2026-12-10", status = TaskStatus.OPEN.name)
+        val overdueDone = TaskEntity(id = 8, title = "Overdue done", dueDate = "2026-12-10", status = TaskStatus.DONE.name, doneAt = 1_700_000_000_000L)
         val inboxOpen = TaskEntity(id = 6, title = "Open inbox", dueDate = null, groupName = "", status = TaskStatus.OPEN.name)
         val inboxDone = TaskEntity(id = 7, title = "Completed inbox", dueDate = null, groupName = "", status = TaskStatus.DONE.name, doneAt = 1_700_000_000_000L)
 
-        assertFalse(TaskFilterEngine.isTodayScheduledOrRecurring(futureOpen, todayKey, todayIso))
+        assertTrue(TaskFilterEngine.isTodayScheduledOrRecurring(futureOpen, todayKey, todayIso))
         assertFalse(TaskFilterEngine.isTodayScheduledOrRecurring(futureDone, todayKey, todayIso))
         assertTrue(TaskFilterEngine.isTodayScheduledOrRecurring(todayOpen, todayKey, todayIso))
         assertTrue(TaskFilterEngine.isTodayScheduledOrRecurring(todayDone, todayKey, todayIso))
         assertTrue(TaskFilterEngine.isTodayScheduledOrRecurring(overdueOpen, todayKey, todayIso))
+        assertFalse(TaskFilterEngine.isTodayScheduledOrRecurring(overdueDone, todayKey, todayIso))
 
         assertTrue(TaskFilterEngine.isTodayOpenInbox(inboxOpen))
         assertFalse(TaskFilterEngine.isTodayOpenInbox(inboxDone))

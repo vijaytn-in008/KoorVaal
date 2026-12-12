@@ -396,7 +396,7 @@ object DayTimelineAggregator {
                             task.isRecurring
                         if (!activeStatus) false
                         else if (matchesRecurring) true
-                        else if (isToday) task.dueDate == null || task.dueDate <= selectedDateKey || task.scheduledDate == selectedDateKey
+                        else if (isToday) true
                         else task.dueDate == selectedDateKey || task.scheduledDate == selectedDateKey
                     }
                 }

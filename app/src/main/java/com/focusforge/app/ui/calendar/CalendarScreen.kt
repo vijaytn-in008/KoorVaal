@@ -5,6 +5,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Loop
@@ -67,15 +71,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -559,12 +570,12 @@ fun CalendarScreen(
                                         ActivityProgressCalculator.dateKey(ms) == selectedDateKey
                                     } == true && (t.dueDate == selectedDateKey || t.scheduledDate == selectedDateKey || t.isRecurring)
                                     val dueOrSchedOnDay = t.dueDate == selectedDateKey || t.scheduledDate == selectedDateKey
-                                    val overdueOpenToday = uiState.selectedDayIso == uiState.todayIso &&
-                                        !isDone && !t.isRecurring && t.dueDate != null && t.dueDate < selectedDateKey
+                                    val otherDayOpenToday = uiState.selectedDayIso == uiState.todayIso &&
+                                        !isDone && !t.isRecurring && (t.dueDate != null || t.scheduledDate != null)
                                     val openTodayInbox = uiState.selectedDayIso == uiState.todayIso &&
                                         !isDone && !t.isRecurring && t.dueDate == null &&
                                         (t.groupName.isBlank() || t.groupName.equals("Inbox", ignoreCase = true))
-                                    doneOnDay || dueOrSchedOnDay || overdueOpenToday || openTodayInbox
+                                    doneOnDay || dueOrSchedOnDay || otherDayOpenToday || openTodayInbox
                                 }.sortedWith(
                                     compareBy<TaskEntity> { it.status == TaskStatus.DONE.name }
                                         .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
@@ -709,6 +720,7 @@ private fun TasksListView(
     onAddTask: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
     val todayIso = remember {
         com.focusforge.app.scheduling.DayTimelineAggregator.isoDayFromDateKey(todayKey)
@@ -721,8 +733,54 @@ private fun TasksListView(
     var groupOrderVersion by remember { mutableIntStateOf(0) }
     var taskOrderVersion by remember { mutableIntStateOf(0) }
     var showGroupManager by remember { mutableStateOf(false) }
-    var reorderTasksMode by remember { mutableStateOf(false) }
     var editingNumberGroup by remember { mutableStateOf<String?>(null) }
+
+    val listState = rememberLazyListState()
+    var draggingTaskKey by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val handleDragStart: (String) -> Unit = { itemKey ->
+        draggingTaskKey = itemKey
+        dragOffsetY = 0f
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+    val handleDragEnd: () -> Unit = {
+        draggingTaskKey = null
+        dragOffsetY = 0f
+    }
+    val handleDragDelta: (Long, String, String, List<Long>, Float) -> Unit =
+        { taskId, itemKey, keyPrefix, sectionIds, deltaY ->
+            if (draggingTaskKey == itemKey) {
+                dragOffsetY += deltaY
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val currentInfo = visible.firstOrNull { it.key == itemKey }
+                if (currentInfo != null) {
+                    val currentCenter = currentInfo.offset + dragOffsetY + currentInfo.size / 2f
+                    val idx = sectionIds.indexOf(taskId)
+                    if (dragOffsetY > 0f && idx in 0 until sectionIds.lastIndex) {
+                        val nextId = sectionIds[idx + 1]
+                        val nextInfo = visible.firstOrNull { it.key == "$keyPrefix$nextId" }
+                        if (nextInfo != null && currentCenter > nextInfo.offset + nextInfo.size / 2f) {
+                            TaskGroupPriorityStorage.moveTask(context, taskId, +1, sectionIds)
+                            taskOrderVersion++
+                            val step = (nextInfo.offset - currentInfo.offset).coerceAtLeast(1)
+                            dragOffsetY -= step
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    } else if (dragOffsetY < 0f && idx > 0) {
+                        val prevId = sectionIds[idx - 1]
+                        val prevInfo = visible.firstOrNull { it.key == "$keyPrefix$prevId" }
+                        if (prevInfo != null && currentCenter < prevInfo.offset + prevInfo.size / 2f) {
+                            TaskGroupPriorityStorage.moveTask(context, taskId, -1, sectionIds)
+                            taskOrderVersion++
+                            val step = (currentInfo.offset - prevInfo.offset).coerceAtLeast(1)
+                            dragOffsetY += step
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    }
+                }
+            }
+        }
 
     val submitQuickInbox = {
         val clean = quickInboxDraft.trim()
@@ -990,6 +1048,7 @@ private fun TasksListView(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1147,11 +1206,11 @@ private fun TasksListView(
             }
         }
 
-        // Three filters: Today | Completed | All (+ optional Reorder toggle)
+        // Three filters: Today | Completed | All
         item(key = "tasks_three_filters") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TaskOrganizationMode.entries.forEach { mode ->
@@ -1165,13 +1224,6 @@ private fun TasksListView(
                         onClick = { orgMode = mode },
                         label = { Text("${mode.label} ($badgeCount)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f)
-                    )
-                }
-                if (orgMode != TaskOrganizationMode.COMPLETED) {
-                    FilterChip(
-                        selected = reorderTasksMode,
-                        onClick = { reorderTasksMode = !reorderTasksMode },
-                        label = { Text("⇅", fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -1244,19 +1296,19 @@ private fun TasksListView(
                             )
                         }
                         items(todayScheduledAndRecurring, key = { "ts_${it.id}" }) { task ->
+                            val itemKey = "ts_${task.id}"
+                            val isDragging = draggingTaskKey == itemKey
                             TaskRowCard(
                                 task = task,
                                 todayKey = todayKey,
                                 explicitGroupNumber = explicitGroupNumbers[task.groupName.trim().lowercase()],
-                                showReorderArrows = reorderTasksMode,
-                                onMoveUp = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, -1, todayIds)
-                                    taskOrderVersion++
-                                },
-                                onMoveDown = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, +1, todayIds)
-                                    taskOrderVersion++
-                                },
+                                itemKey = itemKey,
+                                dragEnabled = todayIds.size > 1,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                                onDragStart = { handleDragStart(itemKey) },
+                                onDragDelta = { dy -> handleDragDelta(task.id, itemKey, "ts_", todayIds, dy) },
+                                onDragEnd = handleDragEnd,
                                 onTick = { onTickTask(task) },
                                 onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
@@ -1278,19 +1330,19 @@ private fun TasksListView(
                             )
                         }
                         items(todayInboxTasks, key = { "ti_${it.id}" }) { task ->
+                            val itemKey = "ti_${task.id}"
+                            val isDragging = draggingTaskKey == itemKey
                             TaskRowCard(
                                 task = task,
                                 todayKey = todayKey,
                                 explicitGroupNumber = null,
-                                showReorderArrows = reorderTasksMode,
-                                onMoveUp = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, -1, inboxIds)
-                                    taskOrderVersion++
-                                },
-                                onMoveDown = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, +1, inboxIds)
-                                    taskOrderVersion++
-                                },
+                                itemKey = itemKey,
+                                dragEnabled = inboxIds.size > 1,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                                onDragStart = { handleDragStart(itemKey) },
+                                onDragDelta = { dy -> handleDragDelta(task.id, itemKey, "ti_", inboxIds, dy) },
+                                onDragEnd = handleDragEnd,
                                 onTick = { onTickTask(task) },
                                 onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
@@ -1384,19 +1436,19 @@ private fun TasksListView(
                     // Specific group selected in All: show ALL tasks of that group (open + completed) directly
                     val groupTaskIds = allTasksScoped.map { it.id }
                     items(allTasksScoped, key = { "all_sel_${it.id}" }) { task ->
+                        val itemKey = "all_sel_${task.id}"
+                        val isDragging = draggingTaskKey == itemKey
                         TaskRowCard(
                             task = task,
                             todayKey = todayKey,
                             explicitGroupNumber = explicitGroupNumbers[task.groupName.trim().lowercase()],
-                            showReorderArrows = reorderTasksMode,
-                            onMoveUp = {
-                                TaskGroupPriorityStorage.moveTask(context, task.id, -1, groupTaskIds)
-                                taskOrderVersion++
-                            },
-                            onMoveDown = {
-                                TaskGroupPriorityStorage.moveTask(context, task.id, +1, groupTaskIds)
-                                taskOrderVersion++
-                            },
+                            itemKey = itemKey,
+                            dragEnabled = groupTaskIds.size > 1,
+                            isDragging = isDragging,
+                            dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                            onDragStart = { handleDragStart(itemKey) },
+                            onDragDelta = { dy -> handleDragDelta(task.id, itemKey, "all_sel_", groupTaskIds, dy) },
+                            onDragEnd = handleDragEnd,
                             onTick = { onTickTask(task) },
                             onAdvancePriority = { onAdvancePriority(task) },
                             onLogStep = { onLogTaskStep(task) },
@@ -1476,19 +1528,19 @@ private fun TasksListView(
                             }
                         }
                         items(grpTasks, key = { "all_${it.id}" }) { task ->
+                            val itemKey = "all_${task.id}"
+                            val isDragging = draggingTaskKey == itemKey
                             TaskRowCard(
                                 task = task,
                                 todayKey = todayKey,
                                 explicitGroupNumber = explicitNum,
-                                showReorderArrows = reorderTasksMode,
-                                onMoveUp = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, -1, grpIds)
-                                    taskOrderVersion++
-                                },
-                                onMoveDown = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, +1, grpIds)
-                                    taskOrderVersion++
-                                },
+                                itemKey = itemKey,
+                                dragEnabled = grpIds.size > 1,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                                onDragStart = { handleDragStart(itemKey) },
+                                onDragDelta = { dy -> handleDragDelta(task.id, itemKey, "all_", grpIds, dy) },
+                                onDragEnd = handleDragEnd,
                                 onTick = { onTickTask(task) },
                                 onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
@@ -1510,19 +1562,19 @@ private fun TasksListView(
                             )
                         }
                         items(somedayTasks, key = { "sd_${it.id}" }) { task ->
+                            val itemKey = "sd_${task.id}"
+                            val isDragging = draggingTaskKey == itemKey
                             TaskRowCard(
                                 task = task,
                                 todayKey = todayKey,
                                 explicitGroupNumber = explicitGroupNumbers[task.groupName.trim().lowercase()],
-                                showReorderArrows = reorderTasksMode,
-                                onMoveUp = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, -1, sdIds)
-                                    taskOrderVersion++
-                                },
-                                onMoveDown = {
-                                    TaskGroupPriorityStorage.moveTask(context, task.id, +1, sdIds)
-                                    taskOrderVersion++
-                                },
+                                itemKey = itemKey,
+                                dragEnabled = sdIds.size > 1,
+                                isDragging = isDragging,
+                                dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                                onDragStart = { handleDragStart(itemKey) },
+                                onDragDelta = { dy -> handleDragDelta(task.id, itemKey, "sd_", sdIds, dy) },
+                                onDragEnd = handleDragEnd,
                                 onTick = { onTickTask(task) },
                                 onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
@@ -1545,9 +1597,13 @@ private fun TaskRowCard(
     todayKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
     explicitGroupNumber: Int? = null,
     forceCompletedDisplay: Boolean = false,
-    showReorderArrows: Boolean = false,
-    onMoveUp: () -> Unit = {},
-    onMoveDown: () -> Unit = {},
+    itemKey: String = "task_${task.id}",
+    dragEnabled: Boolean = false,
+    isDragging: Boolean = false,
+    dragOffsetY: Float = 0f,
+    onDragStart: () -> Unit = {},
+    onDragDelta: (Float) -> Unit = {},
+    onDragEnd: () -> Unit = {},
     onTick: () -> Unit,
     onAdvancePriority: () -> Unit = {},
     onLogStep: () -> Unit,
@@ -1568,9 +1624,37 @@ private fun TaskRowCard(
     val tags = remember(task.labelsCsv) { task.parsedLabels() }
     val recDays = remember(task.recurringDaysCsv) { task.parsedRecurringDays() }
 
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+    val currentDragEnabled by rememberUpdatedState(dragEnabled)
+
     ForgeCard(
         onClick = onEdit,
+        modifier = Modifier
+            .zIndex(if (isDragging) 1f else 0f)
+            .graphicsLayer {
+                translationY = if (isDragging) dragOffsetY else 0f
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+            }
+            .pointerInput(itemKey) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        if (currentDragEnabled) currentOnDragStart()
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (currentDragEnabled) {
+                            change.consume()
+                            currentOnDragDelta(dragAmount.y)
+                        }
+                    },
+                    onDragEnd = { currentOnDragEnd() },
+                    onDragCancel = { currentOnDragEnd() }
+                )
+            },
         borderColor = when {
+            isDragging -> MaterialTheme.colorScheme.primary
             isDone -> Emerald500.copy(alpha = 0.35f)
             isOverdue -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
             priority == TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
@@ -1581,12 +1665,12 @@ private fun TaskRowCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 IconButton(
@@ -1602,7 +1686,7 @@ private fun TaskRowCard(
                 }
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1711,8 +1795,8 @@ private fun TaskRowCard(
                     }
                     Text(
                         text = task.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
                         textDecoration = if (isDone) TextDecoration.LineThrough else null
                     )
                     if (task.dueDate != null || task.status != TaskStatus.OPEN.name) {
@@ -1754,19 +1838,36 @@ private fun TaskRowCard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (showReorderArrows) {
-                        IconButton(onClick = onMoveUp, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move front", modifier = Modifier.size(16.dp))
-                        }
-                        IconButton(onClick = onMoveDown, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.ArrowDownward, contentDescription = "Move back", modifier = Modifier.size(16.dp))
-                        }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(18.dp))
+                    IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+                        Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(18.dp))
+                    if (dragEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .pointerInput(itemKey) {
+                                    detectDragGestures(
+                                        onDragStart = { currentOnDragStart() },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            currentOnDragDelta(dragAmount.y)
+                                        },
+                                        onDragEnd = { currentOnDragEnd() },
+                                        onDragCancel = { currentOnDragEnd() }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DragIndicator,
+                                contentDescription = "Drag to reorder task",
+                                tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

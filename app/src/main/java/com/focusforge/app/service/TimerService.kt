@@ -307,6 +307,12 @@ class TimerService : Service() {
 
     private fun launchCompletionFullScreen(state: TimerState) {
         val intent = buildCompletionIntent(state)
+        if (Settings.canDrawOverlays(this)) {
+            runCatching {
+                startActivity(intent)
+                return
+            }
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pending = PendingIntent.getActivity(
@@ -324,13 +330,7 @@ class TimerService : Service() {
                 startActivity(intent)
             }
         } catch (_: Exception) {
-            if (Settings.canDrawOverlays(this)) {
-                try {
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    // Handled by full-screen completion notification
-                }
-            }
+            runCatching { startActivity(intent) }
         }
     }
 
@@ -469,17 +469,19 @@ class TimerService : Service() {
             activity = state.topic.ifBlank { titleName },
             streakDays = com.focusforge.app.util.ReminderMessageFormatter.getSavedStreakDays(this)
         )
-        val completionNotification = NotificationCompat.Builder(this, FocusForgeApp.ALERT_CHANNEL_ID)
+        val completionNotification = NotificationCompat.Builder(this, FocusForgeApp.FULLSCREEN_ALARM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(com.focusforge.app.util.NotificationIconHelper.launcherBitmap(this))
             .setColor(0xFF10B981.toInt())
             .setContentTitle("$titleName • Complete")
             .setContentText(dynamicCompletionMsg)
             .setStyle(NotificationCompat.BigTextStyle().bigText(dynamicCompletionMsg))
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
             .setFullScreenIntent(contentPendingIntent, true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .build()
 
         val notificationManager = NotificationManagerCompat.from(this)

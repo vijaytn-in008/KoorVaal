@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.CustomBlockCategoryEntity
@@ -65,6 +66,7 @@ fun DayDetailView(
     activeBlockId: Long?,
     customCategories: Map<Long, CustomBlockCategoryEntity>,
     blocks: List<TimeBlockEntity>,
+    dayTasks: List<TaskEntity> = emptyList(),
     tasksForBlock: (Long) -> List<TaskEntity>,
     onSelectDay: (Int) -> Unit,
     onAddBlockForDay: (Int) -> Unit,
@@ -75,10 +77,40 @@ fun DayDetailView(
     onSetBlockStatusForToday: (TimeBlockEntity, com.focusforge.app.data.local.entity.BlockAttendance) -> Unit = { _, _ -> },
     onLogOneTapStart: (TimeBlockEntity) -> Unit = {},
     onLogOneTapDone: (TimeBlockEntity) -> Unit = {},
+    onLogOneTapStartAt: (TimeBlockEntity, Int) -> Unit = { _, _ -> },
+    onLogOneTapDoneAt: (TimeBlockEntity, Int) -> Unit = { _, _ -> },
+    onSetBlockFinishedTime: (TimeBlockEntity, Int) -> Unit = { _, _ -> },
     blockRunsById: Map<Long, com.focusforge.app.data.local.entity.BlockRunEntity> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val timerState by TimerService.timerState.collectAsState()
+    var actualPickerBlock by remember { mutableStateOf<Pair<TimeBlockEntity, String>?>(null) }
+    actualPickerBlock?.let { (blk, modeKind) ->
+        val defaultMin = remember(blk.id, modeKind) {
+            if (modeKind == "START") blk.startMinuteOfDay
+            else {
+                val cal = java.util.Calendar.getInstance()
+                cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            }
+        }
+        TimePickerDialog(
+            title = when (modeKind) {
+                "START" -> "Actual Start Time • ${blk.name}"
+                "DONE" -> "Actual Done Time • ${blk.name}"
+                else -> "Finished Time • ${blk.name}"
+            },
+            initialMinuteOfDay = defaultMin,
+            onConfirm = { mins ->
+                actualPickerBlock = null
+                when (modeKind) {
+                    "START" -> onLogOneTapStartAt(blk, mins)
+                    "DONE" -> onLogOneTapDoneAt(blk, mins)
+                    else -> onSetBlockFinishedTime(blk, mins)
+                }
+            },
+            onDismiss = { actualPickerBlock = null }
+        )
+    }
     Column(modifier = modifier.fillMaxSize()) {
         // Day selector strip
         Row(
@@ -119,7 +151,7 @@ fun DayDetailView(
             }
         }
 
-        if (blocks.isEmpty()) {
+        if (blocks.isEmpty() && dayTasks.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -159,6 +191,65 @@ fun DayDetailView(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (dayTasks.isNotEmpty()) {
+                    item(key = "day_detail_tasks_header") {
+                        Text(
+                            text = if (selectedDayIso == todayIso) "Today's Tasks (${dayTasks.size})" else "${CalendarViewModel.isoDayShortName(selectedDayIso)} Tasks (${dayTasks.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    items(dayTasks, key = { "day_task_${it.id}" }) { task ->
+                        val isDone = task.status == TaskStatus.DONE.name
+                        ForgeCard(onClick = { onTickTask(task) }) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                    contentDescription = if (isDone) "Completed" else "Open",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = task.title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDone) 0.65f else 1f)
+                                    )
+                                    val sub = buildString {
+                                        if (task.groupName.isNotBlank()) append(task.groupName)
+                                        if (task.groupName.isNotBlank()) append(" • ")
+                                        append(if (isDone) "Completed" else "Open")
+                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (blocks.isEmpty()) {
+                    item(key = "day_detail_no_blocks_card") {
+                        OutlinedButton(
+                            onClick = { onAddBlockForDay(selectedDayIso) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add Time Block for ${CalendarViewModel.isoDayShortName(selectedDayIso)}")
+                        }
+                    }
+                }
                 items(blocks, key = { it.id }) { block ->
                     val type = BlockType.fromStringOrDefault(block.blockType)
                     val customCat = block.customCategoryId?.let { customCategories[it] }
@@ -438,13 +529,23 @@ fun DayDetailView(
                                     val run = blockRunsById[block.id]
                                     if (trackingMode == BlockTrackingMode.START_ONLY) {
                                         val started = (run?.startedAt ?: 0L) > 0L
-                                        OutlinedButton(onClick = { onLogOneTapStart(block) }) {
-                                            Text(if (started) "Update Start Time" else "Log Start Time")
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(onClick = { onLogOneTapStart(block) }) {
+                                                Text(if (started) "Update Start Time" else "Log Start Time")
+                                            }
+                                            OutlinedButton(onClick = { actualPickerBlock = block to "START" }) {
+                                                Text("Actual Time")
+                                            }
                                         }
                                     } else if (trackingMode == BlockTrackingMode.DONE_ONLY) {
                                         val done = run?.endedAt != null
-                                        OutlinedButton(onClick = { onLogOneTapDone(block) }) {
-                                            Text(if (done) "Done Today • Tap to Undo" else "Mark Done Today")
+                                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            OutlinedButton(onClick = { onLogOneTapDone(block) }) {
+                                                Text(if (done) "Done Today • Re-log" else "Mark Done Today")
+                                            }
+                                            OutlinedButton(onClick = { actualPickerBlock = block to "DONE" }) {
+                                                Text("Actual Done Time")
+                                            }
                                         }
                                     } else {
                                         val curAtt = run?.attendance
@@ -465,6 +566,11 @@ fun DayDetailView(
                                                     label = { Text(lbl) }
                                                 )
                                             }
+                                            androidx.compose.material3.FilterChip(
+                                                selected = false,
+                                                onClick = { actualPickerBlock = block to "FINISH" },
+                                                label = { Text("Finish Time") }
+                                            )
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(4.dp))

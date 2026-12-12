@@ -79,6 +79,19 @@ class FocusForgeApp : Application() {
                 enableVibration(true)
             }
 
+            val fullScreenAlarmChannel = NotificationChannel(
+                FULLSCREEN_ALARM_CHANNEL_ID,
+                "Full-Screen Reminders & Wake-Up Alarms",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "High-priority full-screen reminders and wake-up alarms over lock screen & other apps"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                setBypassDnd(true)
+                enableVibration(true)
+                enableLights(true)
+                setSound(null, null)
+            }
+
             val blockerChannel = NotificationChannel(
                 BLOCKER_CHANNEL_ID,
                 "App Blocker Shield",
@@ -115,7 +128,7 @@ class FocusForgeApp : Application() {
 
             val notificationManager = getSystemService(NotificationManager::class.java)
             notificationManager?.createNotificationChannels(
-                listOf(timerChannel, alertChannel, blockerChannel, vpnChannel, vpnAlertChannel, blockTransitionChannel)
+                listOf(timerChannel, alertChannel, fullScreenAlarmChannel, blockerChannel, vpnChannel, vpnAlertChannel, blockTransitionChannel)
             )
         }
     }
@@ -123,6 +136,7 @@ class FocusForgeApp : Application() {
     companion object {
         const val TIMER_CHANNEL_ID = "focusforge_timer_channel"
         const val ALERT_CHANNEL_ID = "focusforge_alert_channel"
+        const val FULLSCREEN_ALARM_CHANNEL_ID = "focusforge_fullscreen_alarm_v2"
         const val BLOCKER_CHANNEL_ID = "focusforge_blocker_channel"
         const val VPN_CHANNEL_ID = "focusforge_vpn_status_channel"
         const val VPN_ALERT_CHANNEL_ID = "focusforge_vpn_alert_channel"

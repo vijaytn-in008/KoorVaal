@@ -67,6 +67,12 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.EditCalendar
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -2520,12 +2526,23 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                "Appearance",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Palette,
+                                    contentDescription = null,
+                                    tint = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    "Appearance & Feedback",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
+                                )
+                            }
                             Text("Glass & Motion Effects", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 com.focusforge.app.ui.theme.EffectsMode.entries.forEach { mode ->
@@ -2575,18 +2592,103 @@ fun HomeScreen(
                         }
                     }
 
+                    // Full-Screen Alarm & Speaker Reliability Health
+                    val remAccess = remember(context, showEditNameDialog) {
+                        com.focusforge.app.scheduling.ReminderScheduler.checkAccess(context)
+                    }
+                    ForgeCard(
+                        level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
+                        borderColor = if (remAccess.allGranted) {
+                            Emerald500.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                        }
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = if (remAccess.allGranted) Emerald500 else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Full-Screen Reminders & Wake-Up Alarms",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = "Required so wake-up & block alarms take speaker focus and appear over videos or lock screen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.focusforge.app.ui.components.ForgeActionPill(
+                                    text = if (remAccess.canDrawOverlays) "Over Apps: Ready" else "Allow Over Apps",
+                                    isPrimary = !remAccess.canDrawOverlays,
+                                    accentColor = if (remAccess.canDrawOverlays) Emerald500 else MaterialTheme.colorScheme.error,
+                                    onClick = { com.focusforge.app.scheduling.ReminderScheduler.openOverlayPermissionSettings(context) }
+                                )
+                                com.focusforge.app.ui.components.ForgeActionPill(
+                                    text = if (remAccess.canUseFullScreenIntent) "Lock Screen: Ready" else "Allow Lock-Screen Full-Screen",
+                                    isPrimary = !remAccess.canUseFullScreenIntent,
+                                    accentColor = if (remAccess.canUseFullScreenIntent) Emerald500 else MaterialTheme.colorScheme.error,
+                                    onClick = { com.focusforge.app.scheduling.ReminderScheduler.openFullScreenIntentSettings(context) }
+                                )
+                                if (!remAccess.isIgnoringBatteryOptimization) {
+                                    com.focusforge.app.ui.components.ForgeActionPill(
+                                        text = "Unrestrict Battery",
+                                        isPrimary = false,
+                                        accentColor = Emerald500,
+                                        onClick = { com.focusforge.app.scheduling.ReminderScheduler.openBatteryOptimizationSettings(context) }
+                                    )
+                                }
+                                com.focusforge.app.ui.components.ForgeActionPill(
+                                    text = "Test 3s Alarm",
+                                    isPrimary = false,
+                                    accentColor = Emerald500,
+                                    onClick = {
+                                        com.focusforge.app.scheduling.ReminderScheduler.triggerTestAlarmNow(context)
+                                        backupStatus = "Test alarm scheduled — fires in 3 seconds."
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     // Private Habit Vault discovery guide (never discloses hidden items)
                     ForgeCard(level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE) {
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(spacing.cardPadding),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Private Habit Vault",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Private Habit Vault",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.focusforge.app.ui.components.adaptiveAccentTextColor(Emerald500, isDark)
+                                )
+                            }
                             Text(
                                 text = "Bad Habits (Zero Done) stay hidden from lists, timelines, and widgets. To view slips and resisted wins, go to Schedule → Activities and double-tap the Activities tab pill or summary banner (Biometric / PIN).",
                                 style = MaterialTheme.typography.bodySmall,
@@ -2613,6 +2715,12 @@ fun HomeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.CloudDone,
+                                            contentDescription = null,
+                                            tint = if (autoBackupEnabled) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                         Text(
                                             text = "Daily Auto-Backup",
                                             style = MaterialTheme.typography.labelLarge,
@@ -2656,7 +2764,7 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Scheduled Backup Time",
+                                        text = "Daily Backup Schedule",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2679,13 +2787,24 @@ fun HomeScreen(
                                         color = Emerald500.copy(alpha = 0.14f),
                                         border = BorderStroke(1.dp, Emerald500.copy(alpha = 0.45f))
                                     ) {
-                                        Text(
-                                            text = "🕒 $backupTimeLabel (Change)",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Emerald500,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                        )
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.EditCalendar,
+                                                contentDescription = null,
+                                                tint = Emerald500,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "$backupTimeLabel • Change",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Emerald500
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -305,6 +305,16 @@ class UnifiedDayViewModel @Inject constructor(
         }
     }
 
+    fun logBlockFinishedAt(block: TimeBlockEntity, minuteOfDayOverride: Int? = null) {
+        val dateKey = _selectedDateKey.value
+        viewModelScope.launch {
+            val finishedMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logBlockFinishedAt(block, dateKey, finishedMs)
+            _localRefreshTrigger.value += 1
+        }
+    }
+
     private fun dateKeyAndMinuteToEpoch(dateKey: String, minuteOfDay: Int): Long {
         val parts = dateKey.split("-")
         val cal = java.util.Calendar.getInstance()
@@ -373,8 +383,8 @@ class UnifiedDayViewModel @Inject constructor(
 
     fun setTodayActivityTotal(activity: ActivityEntity, targetTotal: Int) {
         val dateKey = _selectedDateKey.value
-        val clamped = targetTotal.coerceIn(0, 1440)
         val isMinutes = activity.goalType.startsWith("MINUTES_")
+        val clamped = if (isMinutes) targetTotal.coerceIn(0, 10080) else targetTotal.coerceIn(0, 1_000_000)
         viewModelScope.launch {
             val todayLogs = activityDao.getLogsForActivityOnDate(activity.id, dateKey)
                 .filter { it.source != ActivityLogSource.RESISTED.name }
@@ -387,22 +397,22 @@ class UnifiedDayViewModel @Inject constructor(
                             activityId = activity.id,
                             date = dateKey,
                             minutes = clamped,
+                            count = 1,
                             source = ActivityLogSource.QUICK_TAP.name,
                             createdAt = now
                         )
                     )
                 } else {
-                    repeat(clamped.coerceAtMost(30)) { idx ->
-                        activityDao.insertLog(
-                            ActivityLogEntity(
-                                activityId = activity.id,
-                                date = dateKey,
-                                minutes = null,
-                                source = ActivityLogSource.QUICK_TAP.name,
-                                createdAt = now + idx
-                            )
+                    activityDao.insertLog(
+                        ActivityLogEntity(
+                            activityId = activity.id,
+                            date = dateKey,
+                            minutes = null,
+                            count = clamped,
+                            source = ActivityLogSource.QUICK_TAP.name,
+                            createdAt = now
                         )
-                    }
+                    )
                 }
             }
             KoorVaalWidgetUpdater.refreshAll(context)

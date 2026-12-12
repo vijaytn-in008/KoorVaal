@@ -486,6 +486,11 @@ class BackupRestoreManager @Inject constructor(
                             put("trackingMode", b.trackingMode)
                             put("enforcePolicyWhenSkipped", b.enforcePolicyWhenSkipped)
                             put("allowPartialAndSkip", b.allowPartialAndSkip)
+                            put("completionReminderMinuteOfDay", b.completionReminderMinuteOfDay ?: JSONObject.NULL)
+                            put("completionReminderSoundMode", b.completionReminderSoundMode)
+                            put("completionReminderSoundUri", b.completionReminderSoundUri ?: JSONObject.NULL)
+                            put("completionReminderNotificationOnly", b.completionReminderNotificationOnly)
+                            put("completionReminderMessage", b.completionReminderMessage)
                             put("uuid", b.uuid)
                             put("deleted", b.deleted)
                         })
@@ -537,6 +542,7 @@ class BackupRestoreManager @Inject constructor(
                             put("activityId", l.activityId)
                             put("date", l.date)
                             put("minutes", l.minutes ?: JSONObject.NULL)
+                            put("count", l.count)
                             put("source", l.source)
                             put("createdAt", l.createdAt)
                             put("uuid", l.uuid)
@@ -694,6 +700,11 @@ class BackupRestoreManager @Inject constructor(
                         trackingMode = o.optString("trackingMode", "WINDOW"),
                         enforcePolicyWhenSkipped = o.optBoolean("enforcePolicyWhenSkipped", false),
                         allowPartialAndSkip = o.optBoolean("allowPartialAndSkip", false),
+                        completionReminderMinuteOfDay = if (o.isNull("completionReminderMinuteOfDay")) null else o.optInt("completionReminderMinuteOfDay"),
+                        completionReminderSoundMode = o.optString("completionReminderSoundMode", "DEFAULT"),
+                        completionReminderSoundUri = if (o.isNull("completionReminderSoundUri")) null else o.optString("completionReminderSoundUri"),
+                        completionReminderNotificationOnly = o.optBoolean("completionReminderNotificationOnly", false),
+                        completionReminderMessage = o.optString("completionReminderMessage", ""),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },
                         deleted = o.optBoolean("deleted", false)
                     )
@@ -768,6 +779,7 @@ class BackupRestoreManager @Inject constructor(
                         activityId = mappedActId,
                         date = o.optString("date", ""),
                         minutes = if (o.isNull("minutes")) null else o.optInt("minutes"),
+                        count = o.optInt("count", 1).coerceAtLeast(1),
                         source = o.optString("source", "QUICK_TAP"),
                         createdAt = o.optLong("createdAt", System.currentTimeMillis()),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },

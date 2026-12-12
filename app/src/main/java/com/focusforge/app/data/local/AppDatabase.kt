@@ -48,7 +48,7 @@ import com.focusforge.app.data.local.entity.TimeBlockEntity
         ActivityLogEntity::class,
         ActivityGoalHistoryEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -413,6 +413,17 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `enforcePolicyWhenSkipped` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `allowPartialAndSkip` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderMinuteOfDay` INTEGER")
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderSoundMode` TEXT NOT NULL DEFAULT 'DEFAULT'")
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderSoundUri` TEXT")
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderNotificationOnly` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderMessage` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `activity_logs` ADD COLUMN `count` INTEGER NOT NULL DEFAULT 1")
             }
         }
     }

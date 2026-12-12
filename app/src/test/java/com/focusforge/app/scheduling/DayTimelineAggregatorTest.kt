@@ -475,4 +475,64 @@ class DayTimelineAggregatorTest {
         assertTrue(com.focusforge.app.ui.components.PremiumIconCatalog.habitTemplates.any { it.isQuitHabit })
         assertTrue(com.focusforge.app.ui.components.PremiumIconCatalog.habitTemplates.any { !it.isQuitHabit })
     }
+
+    @Test
+    fun `activity progress supports custom amounts such as 10000 steps and 90 minutes`() {
+        val today = "2026-12-12"
+        val stepsAct = ActivityEntity(
+            id = 91L,
+            name = "Steps",
+            goalType = ActivityGoalType.TIMES_PER_DAY.name,
+            goalValue = 10000,
+            nextSteps = "steps"
+        )
+        val walkAct = ActivityEntity(
+            id = 92L,
+            name = "Deep Reading",
+            goalType = ActivityGoalType.MINUTES_PER_DAY.name,
+            goalValue = 90
+        )
+        val logs = listOf(
+            ActivityLogEntity(id = 10L, activityId = 91L, date = today, minutes = null, count = 4500),
+            ActivityLogEntity(id = 11L, activityId = 91L, date = today, minutes = null, count = 5500),
+            ActivityLogEntity(id = 12L, activityId = 92L, date = today, minutes = 90, count = 1)
+        )
+        assertEquals(10000, ActivityProgressCalculator.computeWeeklyProgress(stepsAct, logs, today, today))
+        assertEquals(90, ActivityProgressCalculator.computeWeeklyProgress(walkAct, logs, today, today))
+    }
+
+    @Test
+    fun `day timeline keeps completed today tasks visible alongside open tasks`() {
+        val todayKey = "2026-12-12"
+        val nowMs = epochFor(2026, 12, 12, 11, 0)
+        val tasks = listOf(
+            TaskEntity(id = 1L, title = "Completed Today", dueDate = todayKey, status = TaskStatus.DONE.name, doneAt = nowMs),
+            TaskEntity(id = 2L, title = "Remaining Today", dueDate = todayKey, status = TaskStatus.OPEN.name),
+            TaskEntity(id = 3L, title = "Old Done Inbox", dueDate = null, status = TaskStatus.DONE.name, doneAt = epochFor(2026, 12, 1, 9, 0))
+        )
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = todayKey,
+            todayDateKey = todayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = tasks,
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 3,
+            timeZone = tz
+        )
+        assertEquals(2, snap.anytimeTasks.size)
+        assertEquals("Remaining Today", snap.anytimeTasks[0].task.title)
+        assertFalse(snap.anytimeTasks[0].isDone)
+        assertEquals("Completed Today", snap.anytimeTasks[1].task.title)
+        assertTrue(snap.anytimeTasks[1].isDone)
+    }
 }

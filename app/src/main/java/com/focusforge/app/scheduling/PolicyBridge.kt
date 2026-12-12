@@ -272,9 +272,9 @@ class PolicyBridge @Inject constructor(
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = "☀️ Good Morning — ${block.name} Ended"
-        val body = "Time to wake up! Tap to log how well you slept."
-        val builder = NotificationCompat.Builder(context, FocusForgeApp.BLOCK_TRANSITION_CHANNEL_ID)
+        val title = "Good Morning — ${block.name} Ended"
+        val body = block.completionReminderMessage.ifBlank { "Time to wake up! Tap to log how well you slept." }
+        val builder = NotificationCompat.Builder(context, FocusForgeApp.FULLSCREEN_ALARM_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
             .setLargeIcon(com.focusforge.app.util.NotificationIconHelper.launcherBitmap(context))
             .setColor(0xFF8B5CF6.toInt())
@@ -282,9 +282,11 @@ class PolicyBridge @Inject constructor(
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(contentPi)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
         nm.notify(4109, builder.build())
     }
 
@@ -444,6 +446,44 @@ class PolicyBridge @Inject constructor(
             )
         }
         SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        syncAutoActivityLogsForRun(runId, block, dateKey, BlockAttendance.ATTENDED, now)
+        com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
+    }
+
+    suspend fun logBlockFinishedAt(
+        block: TimeBlockEntity,
+        dateKey: String,
+        finishedAtMillis: Long
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = blockRunDao.getRunForBlockWindow(block.id, dateKey, block.startMinuteOfDay)
+        val runId = if (existing != null) {
+            blockRunDao.updateRun(
+                existing.copy(
+                    endedAt = finishedAtMillis,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+            existing.id
+        } else {
+            blockRunDao.insertRun(
+                BlockRunEntity(
+                    blockId = block.id,
+                    date = dateKey,
+                    startedAt = finishedAtMillis - block.durationMinutes.coerceAtLeast(1) * 60_000L,
+                    endedAt = finishedAtMillis,
+                    attendance = BlockAttendance.ATTENDED.name,
+                    scheduledStartMinute = block.startMinuteOfDay,
+                    updatedAt = now
+                )
+            )
+        }
+        SkippedBlockStorage.clearSkipForDate(context, block.id, dateKey)
+        if (_pendingAttendancePrompt.value?.block?.id == block.id) {
+            _pendingAttendancePrompt.value = null
+        }
         syncAutoActivityLogsForRun(runId, block, dateKey, BlockAttendance.ATTENDED, now)
         com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
     }

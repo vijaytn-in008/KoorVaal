@@ -34,6 +34,7 @@ import com.focusforge.app.enforcement.RuleChangeGate
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.BlockType
 import com.focusforge.app.scheduling.DayBlockSegment
+import com.focusforge.app.scheduling.DayTimelineAggregator
 import com.focusforge.app.scheduling.OccurrenceEngine
 import com.focusforge.app.scheduling.PendingAttendancePrompt
 import com.focusforge.app.scheduling.PendingSleepPrompt
@@ -175,6 +176,11 @@ data class BlockEditorState(
     val reminderSoundMode: String = "DEFAULT",
     val reminderSoundUri: String? = null,
     val applySoundToAll: Boolean = false,
+    val completionReminderMinuteOfDay: Int? = null,
+    val completionReminderSoundMode: String = "DEFAULT",
+    val completionReminderSoundUri: String? = null,
+    val completionReminderNotificationOnly: Boolean = false,
+    val completionReminderMessage: String = "",
     val location: String = "",
     val overrideShieldProfile: BlockingProfile? = null,
     val overrideDnsDistraction: Boolean? = null,
@@ -511,6 +517,11 @@ class CalendarViewModel @Inject constructor(
                 reminderMinuteOfDay = block.reminderMinuteOfDay,
                 reminderSoundMode = block.reminderSoundMode,
                 reminderSoundUri = block.reminderSoundUri,
+                completionReminderMinuteOfDay = block.completionReminderMinuteOfDay,
+                completionReminderSoundMode = block.completionReminderSoundMode,
+                completionReminderSoundUri = block.completionReminderSoundUri,
+                completionReminderNotificationOnly = block.completionReminderNotificationOnly,
+                completionReminderMessage = block.completionReminderMessage,
                 location = block.location,
                 overrideShieldProfile = shieldOverride,
                 overrideDnsDistraction = block.overrideDnsDistraction,
@@ -644,6 +655,11 @@ class CalendarViewModel @Inject constructor(
             reminderMinuteOfDay = e.reminderMinuteOfDay,
             reminderSoundMode = e.reminderSoundMode,
             reminderSoundUri = e.reminderSoundUri,
+            completionReminderMinuteOfDay = e.completionReminderMinuteOfDay,
+            completionReminderSoundMode = e.completionReminderSoundMode,
+            completionReminderSoundUri = e.completionReminderSoundUri,
+            completionReminderNotificationOnly = e.completionReminderNotificationOnly,
+            completionReminderMessage = e.completionReminderMessage.trim(),
             location = e.location.trim(),
             overrideShieldProfile = e.overrideShieldProfile?.name,
             overrideDnsDistraction = e.overrideDnsDistraction,
@@ -676,14 +692,18 @@ class CalendarViewModel @Inject constructor(
                 ReminderPopupActivity.saveGlobalSoundPreference(context, e.reminderSoundMode, e.reminderSoundUri, true)
             }
             val savedId = timeBlockRepository.saveBlock(candidate)
-            e.reminderMinuteOfDay?.let { remMin ->
+            val startReqCode = 5000 + savedId.toInt()
+            val compReqCode = 15000 + savedId.toInt()
+            val repeatCsv = if (specificDate == null && e.isEnabled) occurrenceEngine.formatDays(effectiveDays) else ""
+            if (e.isEnabled && e.reminderMinuteOfDay != null) {
+                val remMin = e.reminderMinuteOfDay
                 val sessionType = if (e.blockType == BlockType.SHALLOW_WORK) SessionType.SHALLOW else SessionType.DEEP
                 scheduleReminderForMinute(
-                    kind = "Event",
+                    kind = if (e.blockType == BlockType.SLEEP) "Bedtime" else "Event",
                     title = cleanName,
                     subtitle = e.purpose,
                     minuteOfDay = remMin,
-                    requestCode = 5000 + savedId.toInt(),
+                    requestCode = startReqCode,
                     selectedDays = effectiveDays,
                     specificDate = specificDate,
                     autoStartTimer = e.autoStartTimerOnReminder,
@@ -691,8 +711,52 @@ class CalendarViewModel @Inject constructor(
                     sessionType = sessionType,
                     soundMode = e.reminderSoundMode,
                     soundUri = e.reminderSoundUri,
-                    notificationOnly = e.reminderNotificationOnly
+                    notificationOnly = e.reminderNotificationOnly,
+                    repeatDaysCsv = repeatCsv
                 )
+            } else {
+                reminderScheduler.cancelReminder(startReqCode)
+            }
+            if (e.isEnabled && e.completionReminderMinuteOfDay != null) {
+                val compMin = e.completionReminderMinuteOfDay
+                // If an overnight block (like Sleep) ends after midnight, completion alarm fires on the morning after each selected night.
+                val completionDays = if (candidate.isOvernight && compMin < e.startMinuteOfDay) {
+                    effectiveDays.map { (it % 7) + 1 }.toSet()
+                } else {
+                    effectiveDays
+                }
+                val compSpecificDate = if (specificDate != null && candidate.isOvernight && compMin < e.startMinuteOfDay) {
+                    DayTimelineAggregator.shiftDateKey(specificDate, 1)
+                } else {
+                    specificDate
+                }
+                val compRepeatCsv = if (compSpecificDate == null) occurrenceEngine.formatDays(completionDays) else ""
+                val isSleep = e.blockType == BlockType.SLEEP
+                val defaultWakeMsg = if (isSleep) {
+                    "Good morning! Time to wake up from $cleanName."
+                } else {
+                    "Time block \"$cleanName\" completed! Check in & wrap up."
+                }
+                scheduleReminderForMinute(
+                    kind = if (isSleep) "Wake-Up Alarm" else "Block Complete",
+                    title = cleanName,
+                    subtitle = if (isSleep) "Wake-up reminder" else e.purpose.ifBlank { "Time block ending" },
+                    minuteOfDay = compMin,
+                    requestCode = compReqCode,
+                    selectedDays = completionDays,
+                    specificDate = compSpecificDate,
+                    autoStartTimer = false,
+                    durationMinutes = candidate.durationMinutes,
+                    sessionType = if (e.blockType == BlockType.SHALLOW_WORK) SessionType.SHALLOW else SessionType.DEEP,
+                    soundMode = e.completionReminderSoundMode,
+                    soundUri = e.completionReminderSoundUri,
+                    notificationOnly = e.completionReminderNotificationOnly,
+                    customMessage = e.completionReminderMessage.trim().ifBlank { defaultWakeMsg },
+                    isCompletion = true,
+                    repeatDaysCsv = compRepeatCsv
+                )
+            } else {
+                reminderScheduler.cancelReminder(compReqCode)
             }
             e.editingDraftId?.let { com.focusforge.app.data.repository.ItemDraftStorage.deleteDraft(context, it) }
             policyBridge.syncWithCurrentTime()
@@ -721,6 +785,8 @@ class CalendarViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
+            reminderScheduler.cancelReminder(5000 + id.toInt())
+            reminderScheduler.cancelReminder(15000 + id.toInt())
             timeBlockRepository.deleteBlock(id)
             policyBridge.syncWithCurrentTime()
             _uiState.value = _uiState.value.copy(isEditorOpen = false)
@@ -1059,15 +1125,17 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
-    fun logActivityQuick(activity: ActivityEntity, optionalMinutes: Int? = null) {
+    fun logActivityQuick(activity: ActivityEntity, optionalMinutes: Int? = null, optionalCount: Int = 1) {
         val isMinutes = activity.goalType.startsWith("MINUTES_")
         val resolvedMinutes = optionalMinutes ?: if (isMinutes) 15 else null
+        val resolvedCount = if (isMinutes) 1 else optionalCount.coerceIn(1, 1_000_000)
         viewModelScope.launch {
             activityDao.insertLog(
                 ActivityLogEntity(
                     activityId = activity.id,
                     date = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
                     minutes = resolvedMinutes,
+                    count = resolvedCount,
                     source = ActivityLogSource.QUICK_TAP.name
                 )
             )
@@ -1100,8 +1168,8 @@ class CalendarViewModel @Inject constructor(
 
     fun setTodayActivityTotal(activity: ActivityEntity, targetTotal: Int) {
         val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
-        val clamped = targetTotal.coerceIn(0, 1440)
         val isMinutes = activity.goalType.startsWith("MINUTES_")
+        val clamped = if (isMinutes) targetTotal.coerceIn(0, 10080) else targetTotal.coerceIn(0, 1_000_000)
         viewModelScope.launch {
             val todayLogs = activityDao.getLogsForActivityOnDate(activity.id, todayKey)
                 .filter { it.source != ActivityLogSource.RESISTED.name }
@@ -1114,22 +1182,22 @@ class CalendarViewModel @Inject constructor(
                             activityId = activity.id,
                             date = todayKey,
                             minutes = clamped,
+                            count = 1,
                             source = ActivityLogSource.QUICK_TAP.name,
                             createdAt = now
                         )
                     )
                 } else {
-                    repeat(clamped.coerceAtMost(30)) { idx ->
-                        activityDao.insertLog(
-                            ActivityLogEntity(
-                                activityId = activity.id,
-                                date = todayKey,
-                                minutes = null,
-                                source = ActivityLogSource.QUICK_TAP.name,
-                                createdAt = now + idx
-                            )
+                    activityDao.insertLog(
+                        ActivityLogEntity(
+                            activityId = activity.id,
+                            date = todayKey,
+                            minutes = null,
+                            count = clamped,
+                            source = ActivityLogSource.QUICK_TAP.name,
+                            createdAt = now
                         )
-                    }
+                    )
                 }
             }
             com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(context)
@@ -1170,6 +1238,18 @@ class CalendarViewModel @Inject constructor(
             val actualMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
                 ?: System.currentTimeMillis()
             policyBridge.logOneTapDone(block, dateKey, actualMs)
+        }
+    }
+
+    fun logBlockFinishedAt(
+        block: TimeBlockEntity,
+        dateKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+        minuteOfDayOverride: Int? = null
+    ) {
+        viewModelScope.launch {
+            val finishedMs = minuteOfDayOverride?.let { dateKeyAndMinuteToEpoch(dateKey, it) }
+                ?: System.currentTimeMillis()
+            policyBridge.logBlockFinishedAt(block, dateKey, finishedMs)
         }
     }
 
@@ -1632,7 +1712,10 @@ class CalendarViewModel @Inject constructor(
         sessionType: SessionType = SessionType.DEEP,
         soundMode: String = "DEFAULT",
         soundUri: String? = null,
-        notificationOnly: Boolean = false
+        notificationOnly: Boolean = false,
+        customMessage: String = "",
+        isCompletion: Boolean = false,
+        repeatDaysCsv: String = ""
     ) {
         val triggerAt = if (!specificDate.isNullOrBlank()) {
             computeNextMillisForDateAndMinute(specificDate, minuteOfDay)
@@ -1650,7 +1733,11 @@ class CalendarViewModel @Inject constructor(
             sessionType = sessionType,
             soundMode = soundMode,
             soundUri = soundUri,
-            notificationOnly = notificationOnly
+            notificationOnly = notificationOnly,
+            customMessage = customMessage,
+            isCompletion = isCompletion,
+            repeatDaysCsv = repeatDaysCsv,
+            minuteOfDay = minuteOfDay
         )
     }
 

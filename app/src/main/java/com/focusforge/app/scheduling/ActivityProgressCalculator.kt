@@ -106,7 +106,7 @@ object ActivityProgressCalculator {
                 it.source != ActivityLogSource.RESISTED.name &&
                     it.source != ActivityLogSource.CLEAN_DAY.name
             }
-            else -> matching.size
+            else -> matching.sumOf { maxOf(1, it.count) }
         }
     }
 
@@ -183,12 +183,22 @@ object ActivityProgressCalculator {
 
     fun suggestedIncrease(goalType: String, currentGoal: Int): Int {
         val isMin = goalType.startsWith("MINUTES_")
-        return if (isMin) currentGoal + 15 else currentGoal + 1
+        return when {
+            isMin -> currentGoal + 15
+            currentGoal >= 1000 -> currentGoal + 1000
+            currentGoal >= 100 -> currentGoal + 50
+            else -> currentGoal + 1
+        }
     }
 
     fun suggestedLower(goalType: String, currentGoal: Int): Int {
         val isMin = goalType.startsWith("MINUTES_")
-        return if (isMin) (currentGoal - 15).coerceAtLeast(15) else (currentGoal - 1).coerceAtLeast(1)
+        return when {
+            isMin -> (currentGoal - 15).coerceAtLeast(15)
+            currentGoal >= 2000 -> (currentGoal - 1000).coerceAtLeast(1000)
+            currentGoal >= 200 -> (currentGoal - 50).coerceAtLeast(50)
+            else -> (currentGoal - 1).coerceAtLeast(1)
+        }
     }
 
     /**

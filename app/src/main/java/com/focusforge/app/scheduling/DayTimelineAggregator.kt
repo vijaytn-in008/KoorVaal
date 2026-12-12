@@ -45,7 +45,8 @@ data class DaySummaryHeader(
 data class AnytimeTaskItem(
     val task: TaskEntity,
     val isOverdue: Boolean,
-    val isInbox: Boolean
+    val isInbox: Boolean,
+    val isDone: Boolean = false
 )
 
 @Immutable
@@ -369,30 +370,41 @@ object DayTimelineAggregator {
                 .thenBy { it.id }
         )
 
-        // Anytime Lane: Unscheduled Open Tasks
+        // Anytime Lane: Today's Tasks (both Open and Completed on this date, unscheduled)
         val anytimeTasks = if (activeFilter == TimelineFilter.ALL || activeFilter == TimelineFilter.TASKS) {
             allTasks
                 .filter { task ->
-                    !task.deleted &&
-                        task.scheduledBlockId == null &&
-                        (task.status == TaskStatus.OPEN.name || task.status == TaskStatus.IN_PROGRESS.name)
-                }
-                .filter { task ->
-                    if (isToday) {
-                        task.dueDate == null || task.dueDate <= selectedDateKey
+                    if (task.deleted || task.scheduledBlockId != null) return@filter false
+                    val isDone = task.status == TaskStatus.DONE.name
+                    val doneOnSelectedDate = task.doneAt?.let {
+                        ActivityProgressCalculator.dateKey(it, timeZone) == selectedDateKey
+                    } == true
+                    val belongsToDate = task.dueDate == selectedDateKey ||
+                        task.scheduledDate == selectedDateKey ||
+                        doneOnSelectedDate
+                    if (isDone) {
+                        belongsToDate
                     } else {
-                        task.dueDate == selectedDateKey
+                        val activeStatus = task.status == TaskStatus.OPEN.name ||
+                            task.status == TaskStatus.IN_PROGRESS.name ||
+                            task.status == TaskStatus.BLOCKED.name
+                        if (!activeStatus) false
+                        else if (isToday) task.dueDate == null || task.dueDate <= selectedDateKey || task.scheduledDate == selectedDateKey
+                        else task.dueDate == selectedDateKey || task.scheduledDate == selectedDateKey
                     }
                 }
                 .map { task ->
+                    val isDone = task.status == TaskStatus.DONE.name
                     AnytimeTaskItem(
                         task = task,
-                        isOverdue = task.dueDate != null && task.dueDate < todayDateKey,
-                        isInbox = task.dueDate == null
+                        isOverdue = !isDone && task.dueDate != null && task.dueDate < todayDateKey,
+                        isInbox = task.dueDate == null,
+                        isDone = isDone
                     )
                 }
                 .sortedWith(
-                    compareBy<AnytimeTaskItem> { !it.isOverdue }
+                    compareBy<AnytimeTaskItem> { it.isDone }
+                        .thenBy { !it.isOverdue }
                         .thenBy { TaskPriority.fromStringOrDefault(it.task.priority).sortOrder }
                         .thenBy { it.isInbox }
                         .thenByDescending { it.task.createdAt }

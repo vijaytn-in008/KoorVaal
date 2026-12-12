@@ -49,6 +49,7 @@ data class ActivityLogEntity(
     val activityId: Long,
     val date: String, // yyyy-MM-dd
     val minutes: Int? = null,
+    val count: Int = 1,
     val source: String = ActivityLogSource.QUICK_TAP.name,
     val blockRunId: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),

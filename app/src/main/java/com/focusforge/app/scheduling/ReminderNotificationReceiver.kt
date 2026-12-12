@@ -21,21 +21,26 @@ import com.focusforge.app.util.ReminderMessageFormatter
  */
 class ReminderNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        ReminderScheduler.scheduleNextRecurringOccurrenceIfNeeded(context, intent)
+
         val kind = intent.getStringExtra(ReminderPopupActivity.EXTRA_KIND) ?: "Reminder"
         val title = intent.getStringExtra(ReminderPopupActivity.EXTRA_TITLE) ?: "KoorVaal"
         val subtitle = intent.getStringExtra(ReminderPopupActivity.EXTRA_SUBTITLE) ?: ""
+        val customMessage = intent.getStringExtra(ReminderPopupActivity.EXTRA_CUSTOM_MESSAGE).orEmpty().trim()
         val autoStart = intent.getBooleanExtra(ReminderPopupActivity.EXTRA_AUTO_START_TIMER, false)
         val durationMin = intent.getIntExtra(ReminderPopupActivity.EXTRA_DURATION_MINUTES, 25).coerceAtLeast(1)
         val sessionTypeStr = intent.getStringExtra(ReminderPopupActivity.EXTRA_SESSION_TYPE) ?: SessionType.DEEP.name
         val sessionType = SessionType.entries.firstOrNull { it.name == sessionTypeStr } ?: SessionType.DEEP
 
-        val dynamicMessage = ReminderMessageFormatter.format(
-            template = ReminderMessageFormatter.getReminderTemplate(context),
-            userName = ReminderMessageFormatter.getSavedUserName(context),
-            taskOrBlock = title,
-            activity = subtitle.ifBlank { title },
-            streakDays = ReminderMessageFormatter.getSavedStreakDays(context)
-        )
+        val dynamicMessage = customMessage.ifBlank {
+            ReminderMessageFormatter.format(
+                template = ReminderMessageFormatter.getReminderTemplate(context),
+                userName = ReminderMessageFormatter.getSavedUserName(context),
+                taskOrBlock = title,
+                activity = subtitle.ifBlank { title },
+                streakDays = ReminderMessageFormatter.getSavedStreakDays(context)
+            )
+        }
 
         ReminderPopupActivity.playCompletionAlert(context)
 

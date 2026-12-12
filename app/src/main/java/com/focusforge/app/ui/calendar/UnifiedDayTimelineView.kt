@@ -68,6 +68,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -79,6 +80,7 @@ import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.BlockTrackingMode
 import com.focusforge.app.data.local.entity.TaskEntity
 import com.focusforge.app.data.local.entity.TaskPriority
+import com.focusforge.app.data.local.entity.TaskStatus
 import com.focusforge.app.data.local.entity.TimeBlockEntity
 import com.focusforge.app.data.model.SessionType
 import java.text.SimpleDateFormat
@@ -139,6 +141,7 @@ fun UnifiedDayTimelineView(
     onSetBlockStatus: (TimeBlockEntity, BlockAttendance) -> Unit,
     onLogOneTapStart: (TimeBlockEntity, Int?) -> Unit = { _, _ -> },
     onLogOneTapDone: (TimeBlockEntity, Int?) -> Unit = { _, _ -> },
+    onSetBlockFinishedTime: (TimeBlockEntity, Int) -> Unit = { _, _ -> },
     onSkipBlockWithReason: (Long, String) -> Unit,
     onRestoreSkippedBlock: (Long) -> Unit,
     onTickTask: (TaskEntity) -> Unit,
@@ -146,7 +149,7 @@ fun UnifiedDayTimelineView(
     onStartTimerForTask: (TaskEntity) -> Unit = {},
     onEditTask: (TaskEntity) -> Unit,
     onRescheduleTaskToTomorrow: (TaskEntity) -> Unit,
-    onLogActivityQuick: (ActivityEntity, Int?) -> Unit,
+    onLogActivityQuick: (ActivityEntity, Int?, Int) -> Unit,
     onUndoActivityLogToday: (ActivityEntity) -> Unit,
     onSetTodayActivityTotal: (ActivityEntity, Int) -> Unit,
     onEditActivity: (ActivityEntity) -> Unit,
@@ -169,6 +172,7 @@ fun UnifiedDayTimelineView(
     var activeSheet by remember { mutableStateOf<SheetTarget?>(null) }
     var skipTargetBlock by remember { mutableStateOf<TimeBlockEntity?>(null) }
     var actualTimePickerTarget by remember { mutableStateOf<Pair<TimeBlockEntity, Boolean>?>(null) }
+    var finishTimePickerBlock by remember { mutableStateOf<TimeBlockEntity?>(null) }
     var editingNote by remember { mutableStateOf<com.focusforge.app.data.repository.DailyNoteEntry?>(null) }
     var showFullNoteEditor by remember { mutableStateOf(false) }
     var showAllNotesVault by remember { mutableStateOf(false) }
@@ -312,7 +316,7 @@ fun UnifiedDayTimelineView(
                                 onQuickLog = {
                                     if (!isReadOnly) {
                                         if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onLogActivityQuick(chip.activity, if (chip.isMinutes) 15 else null)
+                                        onLogActivityQuick(chip.activity, if (chip.isMinutes) 15 else null, 1)
                                     } else {
                                         activeSheet = SheetTarget.ActivityTarget(chip)
                                     }
@@ -615,9 +619,17 @@ fun UnifiedDayTimelineView(
     }
 
     actualTimePickerTarget?.let { (targetBlock, isDoneMode) ->
+        val defaultMinute = remember(targetBlock.id, isDoneMode) {
+            if (isDoneMode) {
+                val cal = java.util.Calendar.getInstance()
+                cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            } else {
+                targetBlock.startMinuteOfDay
+            }
+        }
         TimePickerDialog(
             title = if (isDoneMode) "Log Actual Done Time" else "Log Actual Start Time",
-            initialMinuteOfDay = targetBlock.startMinuteOfDay,
+            initialMinuteOfDay = defaultMinute,
             onConfirm = { mins ->
                 actualTimePickerTarget = null
                 if (isDoneMode) {
@@ -627,6 +639,22 @@ fun UnifiedDayTimelineView(
                 }
             },
             onDismiss = { actualTimePickerTarget = null }
+        )
+    }
+
+    finishTimePickerBlock?.let { targetBlock ->
+        val defaultFinishMinute = remember(targetBlock.id) {
+            val cal = java.util.Calendar.getInstance()
+            cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        }
+        TimePickerDialog(
+            title = "Finished Time • ${targetBlock.name}",
+            initialMinuteOfDay = defaultFinishMinute,
+            onConfirm = { mins ->
+                finishTimePickerBlock = null
+                onSetBlockFinishedTime(targetBlock, mins)
+            },
+            onDismiss = { finishTimePickerBlock = null }
         )
     }
 
@@ -662,6 +690,10 @@ fun UnifiedDayTimelineView(
                 activeSheet = null
                 actualTimePickerTarget = block to isDoneMode
             },
+            onPickFinishTime = { block ->
+                activeSheet = null
+                finishTimePickerBlock = block
+            },
             onSkipBlock = { block ->
                 activeSheet = null
                 skipTargetBlock = block
@@ -690,9 +722,9 @@ fun UnifiedDayTimelineView(
                 activeSheet = null
                 onRescheduleTaskToTomorrow(task)
             },
-            onLogActivity = { act, mins ->
+            onLogActivity = { act, mins, amt ->
                 activeSheet = null
-                onLogActivityQuick(act, mins)
+                onLogActivityQuick(act, mins, amt)
             },
             onUndoActivityToday = { act ->
                 activeSheet = null
@@ -998,6 +1030,7 @@ private fun AnytimeTaskRow(
         TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
+    val isDone = item.isDone || task.status == TaskStatus.DONE.name
     val rowContent: @Composable () -> Unit = {
         ForgeCard(
             level = GlassLevel.SUBTLE,
@@ -1022,8 +1055,8 @@ private fun AnytimeTaskRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.RadioButtonUnchecked,
-                        contentDescription = "Complete ${task.title}",
+                        imageVector = if (isDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                        contentDescription = if (isDone) "Reopen ${task.title}" else "Complete ${task.title}",
                         tint = adaptiveAccentTextColor(Emerald500, isDark),
                         modifier = Modifier.size(22.dp)
                     )
@@ -1072,10 +1105,13 @@ private fun AnytimeTaskRow(
                         text = task.title,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDone) 0.62f else 1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     val meta = when {
+                        isDone -> "Completed • tap check to reopen"
                         item.isOverdue -> "Carried over • tap to complete"
                         item.isInbox -> "Inbox • anytime"
                         else -> "Due ${task.dueDate}"
@@ -1083,11 +1119,15 @@ private fun AnytimeTaskRow(
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (item.isOverdue) adaptiveAccentTextColor(Amber500, isDark) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isDone -> adaptiveAccentTextColor(Emerald500, isDark)
+                            item.isOverdue -> adaptiveAccentTextColor(Amber500, isDark)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1
                     )
                 }
-                if (!isReadOnly) {
+                if (!isReadOnly && !isDone) {
                     ForgeActionPill(
                         text = "+1",
                         isPrimary = false,
@@ -1316,14 +1356,12 @@ private fun TimelineBlockRow(
                                         accentColor = accent,
                                         onClick = onStart
                                     )
-                                    if (block.allowPartialAndSkip) {
-                                        ForgeActionPill(
-                                            text = if (item.isSkipped) "Skipped" else "Skip",
-                                            isPrimary = item.isSkipped,
-                                            accentColor = MaterialTheme.colorScheme.error,
-                                            onClick = onRequestSkip
-                                        )
-                                    }
+                                    ForgeActionPill(
+                                        text = if (item.isSkipped) "Skipped" else "Skip",
+                                        isPrimary = item.isSkipped,
+                                        accentColor = MaterialTheme.colorScheme.error,
+                                        onClick = onRequestSkip
+                                    )
                                 }
                                 BlockTrackingMode.DONE_ONLY -> {
                                     val doneLogged = item.run?.endedAt != null
@@ -1355,13 +1393,13 @@ private fun TimelineBlockRow(
                                             accentColor = Amber500,
                                             onClick = { onSetStatus(BlockAttendance.PARTLY) }
                                         )
-                                        ForgeActionPill(
-                                            text = if (item.isSkipped) "Skipped" else "Skip",
-                                            isPrimary = item.isSkipped,
-                                            accentColor = MaterialTheme.colorScheme.error,
-                                            onClick = onRequestSkip
-                                        )
                                     }
+                                    ForgeActionPill(
+                                        text = if (item.isSkipped) "Skipped" else "Skip",
+                                        isPrimary = item.isSkipped,
+                                        accentColor = MaterialTheme.colorScheme.error,
+                                        onClick = onRequestSkip
+                                    )
                                 }
                                 BlockTrackingMode.WINDOW -> {
                                     ForgeActionPill(
@@ -1753,6 +1791,7 @@ private fun TimelineDetailBottomSheet(
     onLogOneTapStart: (TimeBlockEntity) -> Unit,
     onLogOneTapDone: (TimeBlockEntity) -> Unit,
     onPickActualTime: (TimeBlockEntity, Boolean) -> Unit,
+    onPickFinishTime: (TimeBlockEntity) -> Unit,
     onSkipBlock: (TimeBlockEntity) -> Unit,
     onRestoreSkip: (TimeBlockEntity) -> Unit,
     onCompleteTask: (TaskEntity) -> Unit,
@@ -1760,7 +1799,7 @@ private fun TimelineDetailBottomSheet(
     onStartTimerForTask: (TaskEntity) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
     onRescheduleTask: (TaskEntity) -> Unit,
-    onLogActivity: (ActivityEntity, Int?) -> Unit,
+    onLogActivity: (ActivityEntity, Int?, Int) -> Unit,
     onUndoActivityToday: (ActivityEntity) -> Unit,
     onSetTodayActivityTotal: (ActivityEntity, Int) -> Unit,
     onEditActivity: (ActivityEntity) -> Unit,
@@ -1895,6 +1934,11 @@ private fun TimelineDetailBottomSheet(
                                 )
                             }
                         }
+                        ForgeActionPill(
+                            text = if (target.item.run?.endedAt != null) "Finish Time: ${formatTapTime(target.item.run.endedAt, is24Hour)}" else "Set Exact Finish Time",
+                            accentColor = accent,
+                            onClick = { onPickFinishTime(block) }
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ForgeButton(
@@ -1905,18 +1949,16 @@ private fun TimelineDetailBottomSheet(
                             onClick = { onStartBlock(block) },
                             modifier = Modifier.weight(1f)
                         )
-                        if (target.item.trackingMode == BlockTrackingMode.WINDOW || block.allowPartialAndSkip) {
-                            ForgeButton(
-                                text = if (target.item.isSkipped) "Restore" else "Skip",
-                                style = ForgeButtonStyle.SECONDARY,
-                                leadingIcon = Icons.Default.SkipNext,
-                                accentColor = Amber500,
-                                onClick = {
-                                    if (target.item.isSkipped) onRestoreSkip(block) else onSkipBlock(block)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        ForgeButton(
+                            text = if (target.item.isSkipped) "Restore" else "Skip",
+                            style = ForgeButtonStyle.SECONDARY,
+                            leadingIcon = Icons.Default.SkipNext,
+                            accentColor = Amber500,
+                            onClick = {
+                                if (target.item.isSkipped) onRestoreSkip(block) else onSkipBlock(block)
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     ForgeButton(
                         text = "Edit Block & Rules",
@@ -1989,11 +2031,12 @@ private fun TimelineDetailBottomSheet(
                     color = adaptiveAccentTextColor(Emerald500, isDark)
                 )
                 if (!isReadOnly) {
+                    val isStepsUnit = !target.item.isMinutes && act.nextSteps.trim().equals("steps", ignoreCase = true)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ForgeButton(
                             text = if (target.item.isMinutes) "Log +15m" else "Log +1",
                             glow = true,
-                            onClick = { onLogActivity(act, if (target.item.isMinutes) 15 else null) },
+                            onClick = { onLogActivity(act, if (target.item.isMinutes) 15 else null, 1) },
                             modifier = Modifier.weight(1f)
                         )
                         ForgeButton(
@@ -2004,6 +2047,30 @@ private fun TimelineDetailBottomSheet(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val quickAmounts = when {
+                            target.item.isMinutes -> listOf(30 to "+30m", 45 to "+45m", 60 to "+60m", 90 to "+90m")
+                            isStepsUnit -> listOf(1000 to "+1,000", 2500 to "+2,500", 5000 to "+5,000", 10000 to "+10,000")
+                            else -> listOf(5 to "+5", 10 to "+10", 25 to "+25", 50 to "+50")
+                        }
+                        quickAmounts.forEach { (amt, lbl) ->
+                            ForgeActionPill(
+                                text = lbl,
+                                isPrimary = false,
+                                accentColor = Emerald500,
+                                onClick = {
+                                    if (target.item.isMinutes) {
+                                        onLogActivity(act, amt, 1)
+                                    } else {
+                                        onLogActivity(act, null, amt)
+                                    }
+                                }
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2011,8 +2078,8 @@ private fun TimelineDetailBottomSheet(
                     ) {
                         ForgeTextField(
                             value = todayInput,
-                            onValueChange = { raw -> todayInput = raw.filter { it.isDigit() }.take(4) },
-                            label = if (target.item.isMinutes) "Set Today (min)" else "Set Today (count)",
+                            onValueChange = { raw -> todayInput = raw.filter { it.isDigit() }.take(6) },
+                            label = if (target.item.isMinutes) "Set Today (min)" else "Set Today (${act.nextSteps.trim().ifBlank { "count" }})",
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )

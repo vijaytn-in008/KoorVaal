@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Remove
@@ -54,11 +56,15 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -66,6 +72,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
@@ -484,33 +491,83 @@ private fun TaskCreationForm(
     val existingGroups = remember(allTasks) {
         allTasks.filter { !it.deleted && it.groupName.isNotBlank() }.map { it.groupName.trim() }
     }
-    val suggestedGroups = remember(existingGroups) {
-        (presetGroups + existingGroups).distinct().take(8)
+    val dropdownGroups = remember(existingGroups) {
+        (presetGroups + existingGroups).distinct().sorted()
     }
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    var groupMenuExpanded by remember { mutableStateOf(false) }
+    var useCustomGroupInput by remember(state.groupName, dropdownGroups) {
+        mutableStateOf(
+            state.groupName.isNotBlank() &&
+                dropdownGroups.none { it.equals(state.groupName.trim(), ignoreCase = true) }
+        )
+    }
+
+    ExposedDropdownMenuBox(
+        expanded = groupMenuExpanded,
+        onExpandedChange = { groupMenuExpanded = !groupMenuExpanded },
+        modifier = Modifier.fillMaxWidth()
     ) {
-        suggestedGroups.forEach { grp ->
-            val selected = state.groupName.equals(grp, ignoreCase = true)
-            FilterChip(
-                selected = selected,
+        OutlinedTextField(
+            value = when {
+                useCustomGroupInput -> "+ Custom Group"
+                state.groupName.isBlank() -> "No Group (General)"
+                else -> state.groupName
+            },
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Select Group") },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+        )
+        ExposedDropdownMenu(
+            expanded = groupMenuExpanded,
+            onDismissRequest = { groupMenuExpanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text("No Group (General)") },
                 onClick = {
-                    onUpdate { it.copy(groupName = if (selected) "" else grp) }
-                },
-                label = { Text(grp) }
+                    useCustomGroupInput = false
+                    groupMenuExpanded = false
+                    onUpdate { it.copy(groupName = "") }
+                }
+            )
+            dropdownGroups.forEach { grp ->
+                DropdownMenuItem(
+                    text = { Text(grp) },
+                    onClick = {
+                        useCustomGroupInput = false
+                        groupMenuExpanded = false
+                        onUpdate { it.copy(groupName = grp) }
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("+ Create New Group...", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                onClick = {
+                    useCustomGroupInput = true
+                    groupMenuExpanded = false
+                    if (dropdownGroups.any { it.equals(state.groupName.trim(), ignoreCase = true) }) {
+                        onUpdate { it.copy(groupName = "") }
+                    }
+                }
             )
         }
     }
-    OutlinedTextField(
-        value = state.groupName,
-        onValueChange = { valStr -> onUpdate { it.copy(groupName = valStr) } },
-        label = { Text("Custom Group Name (Optional)") },
-        placeholder = { Text("e.g., Semester 4, Home Repairs, Sprint") },
-        singleLine = true,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    )
+
+    if (useCustomGroupInput) {
+        OutlinedTextField(
+            value = state.groupName,
+            onValueChange = { valStr -> onUpdate { it.copy(groupName = valStr) } },
+            label = { Text("Custom Group Name") },
+            placeholder = { Text("e.g., Semester 4, Home Repairs, Sprint") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 
     OutlinedTextField(
         value = state.location,
@@ -984,14 +1041,21 @@ private fun ActivityCreationForm(
             )
         }
 
-        val step = if (isMinutes) 15 else 1
+        val isStepsUnit = !isMinutes && state.nextSteps.trim().equals("steps", ignoreCase = true)
+        val isMlUnit = !isMinutes && state.nextSteps.trim().equals("ml", ignoreCase = true)
+        val step = when {
+            isMinutes -> 15
+            isStepsUnit -> 500
+            isMlUnit -> 250
+            else -> 1
+        }
         val unitLabel = when (state.goalType) {
             ActivityGoalType.MINUTES_PER_DAY -> "Min/day"
-            ActivityGoalType.TIMES_PER_DAY -> "Times/day"
+            ActivityGoalType.TIMES_PER_DAY -> if (state.nextSteps.isNotBlank()) "${state.nextSteps.trim()}/day" else "Times/day"
             ActivityGoalType.MINUTES_PER_MONTH -> "Min/month"
-            ActivityGoalType.TIMES_PER_MONTH -> "Times/month"
+            ActivityGoalType.TIMES_PER_MONTH -> if (state.nextSteps.isNotBlank()) "${state.nextSteps.trim()}/month" else "Times/month"
             ActivityGoalType.MINUTES_PER_WEEK -> "Min/wk"
-            else -> "Times/wk"
+            else -> if (state.nextSteps.isNotBlank()) "${state.nextSteps.trim()}/wk" else "Times/wk"
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1005,8 +1069,8 @@ private fun ActivityCreationForm(
             OutlinedTextField(
                 value = state.goalValue.toString(),
                 onValueChange = { raw ->
-                    val num = raw.filter { it.isDigit() }.toIntOrNull() ?: 1
-                    onUpdate { it.copy(goalValue = num.coerceIn(1, 9999)) }
+                    val num = raw.filter { it.isDigit() }.take(6).toIntOrNull() ?: 1
+                    onUpdate { it.copy(goalValue = num.coerceIn(1, 999_999)) }
                 },
                 label = { Text(unitLabel) },
                 singleLine = true,
@@ -1014,16 +1078,17 @@ private fun ActivityCreationForm(
                 modifier = Modifier.weight(1f)
             )
             OutlinedButton(
-                onClick = { onUpdate { it.copy(goalValue = it.goalValue + step) } }
+                onClick = { onUpdate { it.copy(goalValue = (it.goalValue + step).coerceAtMost(999_999)) } }
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Increase")
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            val presets = if (isMinutes) {
-                listOf(15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h", 300 to "5h")
-            } else {
-                listOf(1 to "1x", 3 to "3x", 5 to "5x", 7 to "7x", 10 to "10x")
+            val presets = when {
+                isMinutes -> listOf(15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", 90 to "90m", 120 to "2h", 300 to "5h")
+                isStepsUnit -> listOf(2000 to "2,000", 5000 to "5,000", 8000 to "8,000", 10000 to "10,000", 12000 to "12,000")
+                isMlUnit -> listOf(500 to "500ml", 1000 to "1L", 2000 to "2L", 3000 to "3L")
+                else -> listOf(1 to "1x", 3 to "3x", 5 to "5x", 10 to "10x", 25 to "25x", 50 to "50x")
             }
             presets.forEach { (presetVal, lbl) ->
                 FilterChip(
@@ -1036,12 +1101,20 @@ private fun ActivityCreationForm(
 
         if (!isMinutes) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("times", "pages", "chapters", "topics", "meters", "litres").forEach { u ->
+                listOf("times", "steps", "pages", "chapters", "reps", "topics", "km", "ml", "litres").forEach { u ->
                     val isSelected = if (u == "times") state.nextSteps.isBlank() else state.nextSteps.equals(u, ignoreCase = true)
                     FilterChip(
                         selected = isSelected,
                         onClick = {
-                            onUpdate { it.copy(nextSteps = if (u == "times") "" else u) }
+                            onUpdate { cur ->
+                                val nextUnit = if (u == "times") "" else u
+                                val nextGoal = when {
+                                    u == "steps" && cur.goalValue < 100 -> 10000
+                                    u == "ml" && cur.goalValue < 100 -> 2000
+                                    else -> cur.goalValue
+                                }
+                                cur.copy(nextSteps = nextUnit, goalValue = nextGoal)
+                            }
                         },
                         label = { Text(u) }
                     )
@@ -1051,7 +1124,7 @@ private fun ActivityCreationForm(
                 value = state.nextSteps,
                 onValueChange = { valStr -> onUpdate { it.copy(nextSteps = valStr) } },
                 label = { Text("Custom unit (optional)") },
-                placeholder = { Text("e.g., pages, chapters, meters, litres") },
+                placeholder = { Text("e.g., steps, pages, chapters, km, reps") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1137,6 +1210,7 @@ private fun EventCreationForm(
     var showStartPicker by remember { mutableStateOf(false) }
     var showEndPicker by remember { mutableStateOf(false) }
     var showReminderPicker by remember { mutableStateOf(false) }
+    var showCompletionReminderPicker by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
 
@@ -1171,6 +1245,17 @@ private fun EventCreationForm(
                 onUpdate { it.copy(reminderMinuteOfDay = mins) }
             },
             onDismiss = { showReminderPicker = false }
+        )
+    }
+    if (showCompletionReminderPicker) {
+        TimePickerDialog(
+            title = if (state.blockType == BlockType.SLEEP) "Wake-Up Alarm Time" else "Completion Reminder Time",
+            initialMinuteOfDay = state.completionReminderMinuteOfDay ?: state.endMinuteOfDay,
+            onConfirm = { mins ->
+                showCompletionReminderPicker = false
+                onUpdate { it.copy(completionReminderMinuteOfDay = mins) }
+            },
+            onDismiss = { showCompletionReminderPicker = false }
         )
     }
 
@@ -1594,6 +1679,22 @@ private fun EventCreationForm(
                     )
                 }
             }
+            CompletionAlarmConfigCard(
+                isSleep = state.blockType == BlockType.SLEEP,
+                endMinuteOfDay = state.endMinuteOfDay,
+                completionMinuteOfDay = state.completionReminderMinuteOfDay,
+                soundMode = state.completionReminderSoundMode,
+                soundUri = state.completionReminderSoundUri,
+                notificationOnly = state.completionReminderNotificationOnly,
+                customMessage = state.completionReminderMessage,
+                is24HourDevice = is24HourDevice,
+                onPickTime = { showCompletionReminderPicker = true },
+                onQuickSetMinute = { min -> onUpdate { it.copy(completionReminderMinuteOfDay = min) } },
+                onSoundModeChanged = { m -> onUpdate { it.copy(completionReminderSoundMode = m) } },
+                onSoundUriChanged = { u -> onUpdate { it.copy(completionReminderSoundMode = "CUSTOM", completionReminderSoundUri = u) } },
+                onNotificationOnlyChanged = { notifOnly -> onUpdate { it.copy(completionReminderNotificationOnly = notifOnly) } },
+                onMessageChanged = { msg -> onUpdate { it.copy(completionReminderMessage = msg) } }
+            )
         } else {
             val anchorTitle = if (state.trackingMode == BlockTrackingMode.START_ONLY) "Anchor Start Time" else "Target Check-in Time"
             val helperCaption = if (state.trackingMode == BlockTrackingMode.START_ONLY) {
@@ -1629,7 +1730,7 @@ private fun EventCreationForm(
             FilterChip(
                 selected = state.allowPartialAndSkip,
                 onClick = { onUpdate { it.copy(allowPartialAndSkip = !it.allowPartialAndSkip) } },
-                label = { Text("Customize: Show Skip & Partial options on this 1-tap block") }
+                label = { Text("Allow Partial check-in on this 1-tap block (Skip always shown)") }
             )
         }
 
@@ -2214,6 +2315,57 @@ private fun ReminderPickerRow(
             }
 
             val remCtx = LocalContext.current
+            if (!notificationOnly) {
+                val access = remember(remCtx, notificationOnly) {
+                    com.focusforge.app.scheduling.ReminderScheduler.checkAccess(remCtx)
+                }
+                if (!access.canDrawOverlays || !access.canUseFullScreenIntent || !access.notificationsEnabled) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Full-Screen & Speaker Pop-Up Permissions Needed",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = "Enable Display Over Other Apps so reminders pop up over videos/calls & lock screen.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (!access.canDrawOverlays) {
+                                    OutlinedButton(
+                                        onClick = { com.focusforge.app.scheduling.ReminderScheduler.openOverlayPermissionSettings(remCtx) }
+                                    ) {
+                                        Text("Allow Over Apps", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                if (!access.canUseFullScreenIntent) {
+                                    OutlinedButton(
+                                        onClick = { com.focusforge.app.scheduling.ReminderScheduler.openFullScreenIntentSettings(remCtx) }
+                                    ) {
+                                        Text("Allow Lock-Screen Full-Screen", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { com.focusforge.app.scheduling.ReminderScheduler.triggerTestAlarmNow(remCtx, isCompletion = false) }
+                                ) {
+                                    Text("Test 3s Pop-Up", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             var customMsgTemplate by remember {
                 mutableStateOf(com.focusforge.app.util.ReminderMessageFormatter.getCustomReminderOverride(remCtx))
             }
@@ -2491,7 +2643,179 @@ private fun CreateOrEditCustomCategoryDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun CompletionAlarmConfigCard(
+    isSleep: Boolean,
+    endMinuteOfDay: Int,
+    completionMinuteOfDay: Int?,
+    soundMode: String,
+    soundUri: String?,
+    notificationOnly: Boolean,
+    customMessage: String,
+    is24HourDevice: Boolean,
+    onPickTime: () -> Unit,
+    onQuickSetMinute: (Int?) -> Unit,
+    onSoundModeChanged: (String) -> Unit,
+    onSoundUriChanged: (String?) -> Unit,
+    onNotificationOnlyChanged: (Boolean) -> Unit,
+    onMessageChanged: (String) -> Unit
+) {
+    val ctx = LocalContext.current
+    val ringtonePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val pickedUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                result.data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            }
+            onSoundUriChanged(pickedUri?.toString())
+        }
+    }
+    val heading = if (isSleep) "Wake-Up Alarm (Sleep End Reminder)" else "Completion Reminder (End Alert)"
+    val accent = if (isSleep) com.focusforge.app.ui.theme.Indigo500 else com.focusforge.app.ui.theme.Emerald500
+
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = accent.copy(alpha = 0.08f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.Alarm, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    Column {
+                        Text(heading, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (completionMinuteOfDay != null) {
+                                "Set for ${CalendarViewModel.formatMinutes(completionMinuteOfDay, is24HourDevice)}"
+                            } else {
+                                if (isSleep) "Off — tap below to set wake-up alarm at end" else "Off — optional alert when block ends"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = completionMinuteOfDay != null,
+                    onCheckedChange = { on -> onQuickSetMinute(if (on) endMinuteOfDay else null) }
+                )
+            }
+
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = completionMinuteOfDay == endMinuteOfDay,
+                    onClick = { onQuickSetMinute(endMinuteOfDay) },
+                    label = { Text("At End (${CalendarViewModel.formatMinutes(endMinuteOfDay, is24HourDevice)})") }
+                )
+                val minus5 = (endMinuteOfDay - 5 + 1440) % 1440
+                val minus10 = (endMinuteOfDay - 10 + 1440) % 1440
+                FilterChip(
+                    selected = completionMinuteOfDay == minus5,
+                    onClick = { onQuickSetMinute(minus5) },
+                    label = { Text("5m before") }
+                )
+                FilterChip(
+                    selected = completionMinuteOfDay == minus10,
+                    onClick = { onQuickSetMinute(minus10) },
+                    label = { Text("10m before") }
+                )
+                FilterChip(
+                    selected = completionMinuteOfDay != null &&
+                        completionMinuteOfDay != endMinuteOfDay &&
+                        completionMinuteOfDay != minus5 &&
+                        completionMinuteOfDay != minus10,
+                    onClick = onPickTime,
+                    label = { Text("Custom Time") }
+                )
+            }
+
+            if (completionMinuteOfDay != null) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = !notificationOnly,
+                        onClick = { onNotificationOnlyChanged(false) },
+                        label = { Text("Full-Screen Alarm") }
+                    )
+                    FilterChip(
+                        selected = notificationOnly,
+                        onClick = { onNotificationOnlyChanged(true) },
+                        label = { Text("Notification Only") }
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = soundMode == "DEFAULT",
+                        onClick = { onSoundModeChanged("DEFAULT") },
+                        label = { Text("Default Alarm Sound") }
+                    )
+                    FilterChip(
+                        selected = soundMode == "CUSTOM",
+                        onClick = {
+                            val pickerIntent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Wake-Up / Completion Sound")
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            }
+                            ringtonePicker.launch(pickerIntent)
+                        },
+                        label = { Text(if (!soundUri.isNullOrBlank()) "Custom Sound ✓" else "Upload Sound") }
+                    )
+                    FilterChip(
+                        selected = soundMode == "VIBRATION",
+                        onClick = { onSoundModeChanged("VIBRATION") },
+                        label = { Text("Vibration Only") }
+                    )
+                }
+                OutlinedTextField(
+                    value = customMessage,
+                    onValueChange = onMessageChanged,
+                    label = { Text(if (isSleep) "Custom Wake-Up Message" else "Custom Completion Message") },
+                    placeholder = {
+                        Text(if (isSleep) "Good morning! Drink water & win the day." else "Great work! Log your outcome.")
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!notificationOnly) {
+                    val access = remember(ctx) { com.focusforge.app.scheduling.ReminderScheduler.checkAccess(ctx) }
+                    if (!access.canDrawOverlays || !access.canUseFullScreenIntent) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!access.canDrawOverlays) {
+                                OutlinedButton(onClick = { com.focusforge.app.scheduling.ReminderScheduler.openOverlayPermissionSettings(ctx) }) {
+                                    Text("Allow Over Apps", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (!access.canUseFullScreenIntent) {
+                                OutlinedButton(onClick = { com.focusforge.app.scheduling.ReminderScheduler.openFullScreenIntentSettings(ctx) }) {
+                                    Text("Allow Lock-Screen Full-Screen", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TimePickerDialog(
     title: String,
@@ -2501,24 +2825,84 @@ fun TimePickerDialog(
 ) {
     val context = LocalContext.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
-    val state = rememberTimePickerState(
-        initialHour = (initialMinuteOfDay / 60).coerceIn(0, 23),
-        initialMinute = (initialMinuteOfDay % 60).coerceIn(0, 59),
-        is24Hour = is24Hour
-    )
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { TimePicker(state = state) },
-        confirmButton = {
-            Button(onClick = { onConfirm(state.hour * 60 + state.minute) }) {
-                Text("OK")
+    var useKeyboardInput by remember { mutableStateOf(false) }
+    var pickerHour by remember(initialMinuteOfDay) { mutableIntStateOf((initialMinuteOfDay / 60).coerceIn(0, 23)) }
+    var pickerMinute by remember(initialMinuteOfDay) { mutableIntStateOf((initialMinuteOfDay % 60).coerceIn(0, 59)) }
+
+    androidx.compose.runtime.key(pickerHour, pickerMinute) {
+        val state = rememberTimePickerState(
+            initialHour = pickerHour,
+            initialMinute = pickerMinute,
+            is24Hour = is24Hour
+        )
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(title, modifier = Modifier.weight(1f))
+                    IconButton(onClick = {
+                        pickerHour = state.hour
+                        pickerMinute = state.minute
+                        useKeyboardInput = !useKeyboardInput
+                    }) {
+                        Icon(
+                            imageVector = if (useKeyboardInput) Icons.Default.Schedule else Icons.Default.Keyboard,
+                            contentDescription = if (useKeyboardInput) "Switch to clock dial" else "Type exact time"
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (useKeyboardInput) {
+                        TimeInput(state = state)
+                    } else {
+                        TimePicker(state = state)
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                val cal = Calendar.getInstance()
+                                pickerHour = cal.get(Calendar.HOUR_OF_DAY)
+                                pickerMinute = cal.get(Calendar.MINUTE)
+                            },
+                            label = { Text("Now") }
+                        )
+                        listOf(-15 to "-15m", -5 to "-5m", 15 to "+15m").forEach { (delta, lbl) ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val total = (state.hour * 60 + state.minute + delta + 1440) % 1440
+                                    pickerHour = total / 60
+                                    pickerMinute = total % 60
+                                },
+                                label = { Text(lbl) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { onConfirm(state.hour * 60 + state.minute) }) {
+                    Text("OK")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
+        )
+    }
 }

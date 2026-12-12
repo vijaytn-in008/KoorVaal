@@ -29,17 +29,23 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -478,6 +484,7 @@ fun CalendarScreen(
                                 onSetBlockStatus = unifiedDayViewModel::setBlockStatusForToday,
                                 onLogOneTapStart = unifiedDayViewModel::logOneTapStart,
                                 onLogOneTapDone = unifiedDayViewModel::logOneTapDone,
+                                onSetBlockFinishedTime = unifiedDayViewModel::logBlockFinishedAt,
                                 onSkipBlockWithReason = unifiedDayViewModel::skipBlockWithReason,
                                 onRestoreSkippedBlock = unifiedDayViewModel::restoreSkippedBlock,
                                 onTickTask = viewModel::onTickTask,
@@ -485,7 +492,7 @@ fun CalendarScreen(
                                 onStartTimerForTask = unifiedDayViewModel::startTimerForTask,
                                 onEditTask = viewModel::openEditTaskEditor,
                                 onRescheduleTaskToTomorrow = unifiedDayViewModel::rescheduleTaskToTomorrow,
-                                onLogActivityQuick = { act, mins -> viewModel.logActivityQuick(act, mins) },
+                                onLogActivityQuick = { act, mins, amt -> viewModel.logActivityQuick(act, mins, amt) },
                                 onUndoActivityLogToday = unifiedDayViewModel::undoLastActivityLogToday,
                                 onSetTodayActivityTotal = unifiedDayViewModel::setTodayActivityTotal,
                                 onEditActivity = viewModel::openEditActivityEditor,
@@ -527,6 +534,22 @@ fun CalendarScreen(
                                 c.add(java.util.Calendar.DAY_OF_YEAR, diff)
                                 com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(c.timeInMillis)
                             }
+                            val dayTasksForDetail = remember(uiState.allTasks, selectedDateKey, uiState.selectedDayIso, uiState.todayIso) {
+                                uiState.allTasks.filter { t ->
+                                    if (t.deleted) return@filter false
+                                    val doneOnDay = t.status == TaskStatus.DONE.name && t.doneAt?.let { ms ->
+                                        ActivityProgressCalculator.dateKey(ms) == selectedDateKey
+                                    } == true
+                                    val dueOrSchedOnDay = t.dueDate == selectedDateKey || t.scheduledDate == selectedDateKey
+                                    val openTodayInbox = uiState.selectedDayIso == uiState.todayIso &&
+                                        t.dueDate == null &&
+                                        t.status != TaskStatus.DONE.name
+                                    doneOnDay || dueOrSchedOnDay || openTodayInbox
+                                }.sortedWith(
+                                    compareBy<TaskEntity> { it.status == TaskStatus.DONE.name }
+                                        .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                                )
+                            }
                             DayDetailView(
                                 selectedDayIso = uiState.selectedDayIso,
                                 todayIso = uiState.todayIso,
@@ -534,6 +557,7 @@ fun CalendarScreen(
                                 activeBlockId = uiState.activeBlock?.block?.id,
                                 customCategories = customCatMap,
                                 blocks = viewModel.blocksForDay(uiState.selectedDayIso, selectedDateKey),
+                                dayTasks = dayTasksForDetail,
                                 tasksForBlock = viewModel::tasksForBlock,
                                 onSelectDay = viewModel::selectDay,
                                 onAddBlockForDay = { isoDay -> viewModel.openCreateFlow(CreateItemKind.EVENT, isoDay) },
@@ -544,6 +568,9 @@ fun CalendarScreen(
                                 onSetBlockStatusForToday = viewModel::setBlockStatusForToday,
                                 onLogOneTapStart = { blk -> viewModel.logOneTapStart(blk) },
                                 onLogOneTapDone = { blk -> viewModel.logOneTapDone(blk) },
+                                onLogOneTapStartAt = { blk, min -> viewModel.logOneTapStart(blk, selectedDateKey, min) },
+                                onLogOneTapDoneAt = { blk, min -> viewModel.logOneTapDone(blk, selectedDateKey, min) },
+                                onSetBlockFinishedTime = { blk, min -> viewModel.logBlockFinishedAt(blk, selectedDateKey, min) },
                                 blockRunsById = if (uiState.selectedDayIso == uiState.todayIso) uiState.todayBlockRuns else emptyMap()
                             )
                         }
@@ -593,7 +620,7 @@ fun CalendarScreen(
                 ScheduleSection.ACTIVITIES -> {
                     ActivitiesListView(
                         items = uiState.activityItems,
-                        onLogQuick = { act -> viewModel.logActivityQuick(act) },
+                        onLogQuick = { act, mins, amt -> viewModel.logActivityQuick(act, mins, amt) },
                         onUndoToday = { act -> viewModel.undoLastActivityLogToday(act, isResisted = false) },
                         onSetTodayTotal = { act, total -> viewModel.setTodayActivityTotal(act, total) },
                         onChooseNextGoal = viewModel::chooseNextGoal,
@@ -639,12 +666,14 @@ fun CalendarScreen(
 }
 
 private enum class TaskOrganizationMode(val label: String) {
+    TODAY("Today"),
     BY_PRIORITY("Priority"),
     BY_GROUP("Groups"),
-    BY_DATE("Date")
+    BY_DATE("Dates"),
+    COMPLETED("Completed")
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun TasksListView(
     tasks: List<TaskEntity>,
@@ -670,24 +699,81 @@ private fun TasksListView(
         return
     }
 
-    var orgMode by rememberSaveable { mutableStateOf(TaskOrganizationMode.BY_PRIORITY) }
+    val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
+    var orgMode by rememberSaveable { mutableStateOf(TaskOrganizationMode.TODAY) }
     var selectedGroupFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var groupMenuExpanded by remember { mutableStateOf(false) }
 
     val availableGroups = remember(tasks) {
         tasks.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct().sorted()
     }
-    val filteredTasks = remember(tasks, selectedGroupFilter) {
+    val hasUngrouped = remember(tasks) { tasks.any { it.groupName.isBlank() } }
+    val filteredTasks = remember(tasks, selectedGroupFilter, searchQuery) {
         val activeFilter = selectedGroupFilter
-        if (activeFilter == null) tasks
-        else if (activeFilter == "Ungrouped") tasks.filter { it.groupName.isBlank() }
-        else tasks.filter { it.groupName.equals(activeFilter, ignoreCase = true) }
+        val q = searchQuery.trim().lowercase()
+        tasks.filter { task ->
+            val groupMatch = when {
+                activeFilter == null -> true
+                activeFilter == "Ungrouped" -> task.groupName.isBlank()
+                else -> task.groupName.equals(activeFilter, ignoreCase = true)
+            }
+            val queryMatch = if (q.isEmpty()) true else {
+                task.title.lowercase().contains(q) ||
+                    task.groupName.lowercase().contains(q) ||
+                    task.location.lowercase().contains(q) ||
+                    task.nextSteps.lowercase().contains(q)
+            }
+            groupMatch && queryMatch
+        }
+    }
+    val activeOnlyTasks = remember(filteredTasks) {
+        filteredTasks.filter { it.status != TaskStatus.DONE.name }
+    }
+    val completedTasks = remember(filteredTasks) {
+        filteredTasks.filter { it.status == TaskStatus.DONE.name }
+            .sortedByDescending { it.doneAt ?: it.updatedAt }
+    }
+    val todayAllTasks = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { task ->
+            val doneToday = task.status == TaskStatus.DONE.name && task.doneAt?.let {
+                ActivityProgressCalculator.dateKey(it) == todayKey
+            } == true
+            val dueToday = task.dueDate == todayKey || task.scheduledDate == todayKey
+            val overdueOpen = task.status != TaskStatus.DONE.name && task.dueDate != null && task.dueDate < todayKey
+            val inboxOpen = task.status != TaskStatus.DONE.name && task.dueDate == null
+            doneToday || dueToday || overdueOpen || inboxOpen
+        }.sortedWith(
+            compareBy<TaskEntity> { it.status == TaskStatus.DONE.name }
+                .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                .thenByDescending { it.createdAt }
+        )
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        item(key = "tasks_search_bar") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search tasks by title, group, or place...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search tasks") },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         item(key = "tasks_full_form_cta") {
             ForgeCard(
                 level = GlassLevel.SUBTLE,
@@ -723,32 +809,79 @@ private fun TasksListView(
         }
 
         item(key = "tasks_org_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     TaskOrganizationMode.entries.forEach { mode ->
+                        val badgeCount = when (mode) {
+                            TaskOrganizationMode.TODAY -> todayAllTasks.size
+                            TaskOrganizationMode.COMPLETED -> completedTasks.size
+                            else -> null
+                        }
                         FilterChip(
                             selected = orgMode == mode,
                             onClick = { orgMode = mode },
-                            label = { Text(mode.label) }
+                            label = {
+                                Text(if (badgeCount != null) "${mode.label} ($badgeCount)" else mode.label)
+                            }
                         )
                     }
                 }
-                if (availableGroups.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                if (availableGroups.isNotEmpty() || hasUngrouped) {
+                    ExposedDropdownMenuBox(
+                        expanded = groupMenuExpanded,
+                        onExpandedChange = { groupMenuExpanded = !groupMenuExpanded },
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilterChip(
-                            selected = selectedGroupFilter == null,
-                            onClick = { selectedGroupFilter = null },
-                            label = { Text("All Groups") }
+                        val activeGroupLabel = when (selectedGroupFilter) {
+                            null -> "All Groups (${tasks.size})"
+                            "Ungrouped" -> "Ungrouped (${tasks.count { it.groupName.isBlank() }})"
+                            else -> "$selectedGroupFilter (${tasks.count { it.groupName.equals(selectedGroupFilter, ignoreCase = true) }})"
+                        }
+                        OutlinedTextField(
+                            value = activeGroupLabel,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Filter by Group") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                         )
-                        availableGroups.forEach { grp ->
-                            FilterChip(
-                                selected = selectedGroupFilter == grp,
-                                onClick = { selectedGroupFilter = if (selectedGroupFilter == grp) null else grp },
-                                label = { Text(grp) }
+                        ExposedDropdownMenu(
+                            expanded = groupMenuExpanded,
+                            onDismissRequest = { groupMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("All Groups (${tasks.size})") },
+                                onClick = {
+                                    selectedGroupFilter = null
+                                    groupMenuExpanded = false
+                                }
                             )
+                            if (hasUngrouped) {
+                                DropdownMenuItem(
+                                    text = { Text("Ungrouped (${tasks.count { it.groupName.isBlank() }})") },
+                                    onClick = {
+                                        selectedGroupFilter = "Ungrouped"
+                                        groupMenuExpanded = false
+                                    }
+                                )
+                            }
+                            availableGroups.forEach { grp ->
+                                val cnt = tasks.count { it.groupName.equals(grp, ignoreCase = true) }
+                                DropdownMenuItem(
+                                    text = { Text("$grp ($cnt)") },
+                                    onClick = {
+                                        selectedGroupFilter = grp
+                                        groupMenuExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -756,9 +889,63 @@ private fun TasksListView(
         }
 
         when (orgMode) {
+            TaskOrganizationMode.TODAY -> {
+                val todayOpen = todayAllTasks.filter { it.status != TaskStatus.DONE.name }
+                val todayDone = todayAllTasks.filter { it.status == TaskStatus.DONE.name }
+                if (todayAllTasks.isEmpty()) {
+                    item(key = "today_empty") {
+                        Text(
+                            text = "No tasks due or completed today.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    if (todayOpen.isNotEmpty()) {
+                        item(key = "today_open_header") {
+                            Text(
+                                text = "Today • Remaining (${todayOpen.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        items(todayOpen, key = { it.id }) { task ->
+                            TaskRowCard(
+                                task = task,
+                                onTick = { onTickTask(task) },
+                                onLogStep = { onLogTaskStep(task) },
+                                onStartFocus = { onStartTimerForTask(task) },
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) }
+                            )
+                        }
+                    }
+                    if (todayDone.isNotEmpty()) {
+                        item(key = "today_done_header") {
+                            Text(
+                                text = "Today • Completed (${todayDone.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Emerald500
+                            )
+                        }
+                        items(todayDone, key = { "today_done_${it.id}" }) { task ->
+                            TaskRowCard(
+                                task = task,
+                                onTick = { onTickTask(task) },
+                                onLogStep = { onLogTaskStep(task) },
+                                onStartFocus = { onStartTimerForTask(task) },
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) }
+                            )
+                        }
+                    }
+                }
+            }
             TaskOrganizationMode.BY_PRIORITY -> {
                 TaskPriority.entries.forEach { pri ->
-                    val bucket = filteredTasks.filter {
+                    val bucket = activeOnlyTasks.filter {
                         TaskPriority.fromStringOrDefault(it.priority) == pri
                     }
                     if (bucket.isNotEmpty()) {
@@ -789,7 +976,7 @@ private fun TasksListView(
                 }
             }
             TaskOrganizationMode.BY_GROUP -> {
-                val grouped = filteredTasks.groupBy { it.groupName.trim().ifBlank { "General / Inbox" } }
+                val grouped = activeOnlyTasks.groupBy { it.groupName.trim().ifBlank { "General / Inbox" } }
                     .toSortedMap(compareBy<String> { it == "General / Inbox" }.thenBy { it })
                 grouped.forEach { (grpName, grpTasks) ->
                     item(key = "grp_header_$grpName") {
@@ -815,9 +1002,9 @@ private fun TasksListView(
                 }
             }
             TaskOrganizationMode.BY_DATE -> {
-                val scheduled = filteredTasks.filter { it.dueDate != null }
+                val scheduled = activeOnlyTasks.filter { it.dueDate != null }
                     .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
-                val inbox = filteredTasks.filter { it.dueDate == null }
+                val inbox = activeOnlyTasks.filter { it.dueDate == null }
                     .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
                 if (scheduled.isNotEmpty()) {
                     item { Text("Today & Upcoming", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
@@ -835,6 +1022,37 @@ private fun TasksListView(
                 if (inbox.isNotEmpty()) {
                     item { Text("Inbox", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
                     items(inbox, key = { it.id }) { task ->
+                        TaskRowCard(
+                            task = task,
+                            onTick = { onTickTask(task) },
+                            onLogStep = { onLogTaskStep(task) },
+                            onStartFocus = { onStartTimerForTask(task) },
+                            onEdit = { onEditTask(task) },
+                            onDelete = { onDeleteTask(task) }
+                        )
+                    }
+                }
+            }
+            TaskOrganizationMode.COMPLETED -> {
+                if (completedTasks.isEmpty()) {
+                    item(key = "completed_empty") {
+                        Text(
+                            text = "No completed tasks match the current filter.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+                } else {
+                    item(key = "completed_header") {
+                        Text(
+                            text = "Completed Tasks • ${completedTasks.size}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Emerald500
+                        )
+                    }
+                    items(completedTasks, key = { "done_${it.id}" }) { task ->
                         TaskRowCard(
                             task = task,
                             onTick = { onTickTask(task) },
@@ -1022,7 +1240,7 @@ private fun TaskRowCard(
 @Composable
 private fun ActivitiesListView(
     items: List<ActivityProgressItem>,
-    onLogQuick: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
+    onLogQuick: (com.focusforge.app.data.local.entity.ActivityEntity, Int?, Int) -> Unit,
     onUndoToday: (com.focusforge.app.data.local.entity.ActivityEntity) -> Unit,
     onSetTodayTotal: (com.focusforge.app.data.local.entity.ActivityEntity, Int) -> Unit,
     onChooseNextGoal: (com.focusforge.app.data.local.entity.ActivityEntity, String, Int) -> Unit,
@@ -1033,10 +1251,91 @@ private fun ActivitiesListView(
     onOpenPrivateVault: () -> Unit
 ) {
     var adjustingItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
+    var customAddItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    customAddItem?.let { target ->
+        val act = target.activity
+        val isMinutes = act.goalType.startsWith("MINUTES_")
+        val isSteps = !isMinutes && act.nextSteps.trim().equals("steps", ignoreCase = true)
+        val unitLabel = when {
+            isMinutes -> "minutes"
+            act.nextSteps.isNotBlank() -> act.nextSteps.trim()
+            else -> "count"
+        }
+        var addAmountDraft by remember(target.activity.id) {
+            mutableStateOf(
+                when {
+                    isMinutes -> "90"
+                    isSteps -> "2000"
+                    else -> "5"
+                }
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { customAddItem = null },
+            title = { Text("Log $unitLabel • ${act.name}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Today so far: ${target.todayProgress} $unitLabel. Add a session or custom amount below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = addAmountDraft,
+                        onValueChange = { raw -> addAmountDraft = raw.filter { it.isDigit() }.take(6) },
+                        label = { Text("Amount to add ($unitLabel)") },
+                        singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val presets = when {
+                            isMinutes -> listOf(15, 30, 45, 60, 90, 120)
+                            isSteps -> listOf(500, 1000, 2500, 5000, 10000)
+                            else -> listOf(1, 5, 10, 25, 50, 100)
+                        }
+                        presets.forEach { preset ->
+                            FilterChip(
+                                selected = addAmountDraft.toIntOrNull() == preset,
+                                onClick = { addAmountDraft = preset.toString() },
+                                label = { Text(if (isMinutes) "+${preset}m" else "+$preset") }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = (addAmountDraft.toIntOrNull() ?: 0).coerceAtLeast(1)
+                        if (isMinutes) {
+                            onLogQuick(act, amt, 1)
+                        } else {
+                            onLogQuick(act, null, amt)
+                        }
+                        customAddItem = null
+                    }
+                ) { Text("Add to Today") }
+            },
+            dismissButton = {
+                TextButton(onClick = { customAddItem = null }) { Text("Cancel") }
+            }
+        )
+    }
 
     adjustingItem?.let { target ->
         val act = target.activity
         val isMinutes = act.goalType.startsWith("MINUTES_")
+        val unitLabel = when {
+            isMinutes -> "minutes"
+            act.nextSteps.isNotBlank() -> act.nextSteps.trim()
+            else -> "count"
+        }
         var draftVal by remember(target.todayProgress) { mutableStateOf(target.todayProgress.toString()) }
         AlertDialog(
             onDismissRequest = { adjustingItem = null },
@@ -1044,15 +1343,18 @@ private fun ActivitiesListView(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Logged today: ${target.todayProgress}${if (isMinutes) " min" else " times"}. Update or reset if you tapped by mistake.",
+                        text = "Logged today: ${target.todayProgress} $unitLabel. Update or reset if you tapped by mistake.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = draftVal,
-                        onValueChange = { raw -> draftVal = raw.filter { it.isDigit() }.take(4) },
-                        label = { Text(if (isMinutes) "Today's total (minutes)" else "Today's total (count)") },
+                        onValueChange = { raw -> draftVal = raw.filter { it.isDigit() }.take(6) },
+                        label = { Text("Today's total ($unitLabel)") },
                         singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1095,10 +1397,19 @@ private fun ActivitiesListView(
     }
     // Privacy rule: NEVER display AVOID_ZERO (Bad Activities) anywhere in the regular UI.
     // Even if there are hidden items, show the standard empty state if no regular activities exist.
-    val goodItems = items.filter {
+    val allGoodItems = items.filter {
         it.activity.goalType != ActivityGoalType.AVOID_ZERO.name
     }
-    if (goodItems.isEmpty()) {
+    val goodItems = remember(allGoodItems, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) allGoodItems
+        else allGoodItems.filter {
+            it.activity.name.lowercase().contains(q) ||
+                it.activity.location.lowercase().contains(q) ||
+                it.activity.nextSteps.lowercase().contains(q)
+        }
+    }
+    if (allGoodItems.isEmpty()) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1122,18 +1433,37 @@ private fun ActivitiesListView(
         return
     }
 
-    val notStartedCount = goodItems.count { it.weeklyProgress <= 0 }
-    val goalHitCount = goodItems.count {
+    val notStartedCount = allGoodItems.count { it.weeklyProgress <= 0 }
+    val goalHitCount = allGoodItems.count {
         val g = it.activity.goalValue ?: 0
         g > 0 && it.activity.goalType != ActivityGoalType.NONE.name && it.weeklyProgress >= g
     }
-    val inProgressCount = (goodItems.size - notStartedCount - goalHitCount).coerceAtLeast(0)
+    val inProgressCount = (allGoodItems.size - notStartedCount - goalHitCount).coerceAtLeast(0)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "activities_search_bar") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search activities by name, unit, or place...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search activities") },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
         item(key = "activities_summary_banner") {
             ForgeCard(
                 modifier = Modifier.combinedClickable(
@@ -1384,7 +1714,7 @@ private fun ActivitiesListView(
                                     Text("Fix Today", style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            Button(onClick = { onLogQuick(act) }) {
+                            Button(onClick = { onLogQuick(act, null, 1) }) {
                                 Text(
                                     when {
                                         isCompleted -> if (isMinutes) "+15m" else "Log +"
@@ -1394,6 +1724,36 @@ private fun ActivitiesListView(
                                 )
                             }
                         }
+                    }
+
+                    val isStepsUnit = !isMinutes && act.nextSteps.trim().equals("steps", ignoreCase = true)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val quickOptions = when {
+                            isMinutes -> listOf(30 to "+30m", 60 to "+60m", 90 to "+90m")
+                            isStepsUnit -> listOf(1000 to "+1k", 5000 to "+5k", 10000 to "+10k")
+                            (goal >= 50) -> listOf(5 to "+5", 10 to "+10", 25 to "+25")
+                            else -> listOf(2 to "+2", 5 to "+5")
+                        }
+                        quickOptions.forEach { (amt, lbl) ->
+                            ForgeActionPill(
+                                text = lbl,
+                                isPrimary = false,
+                                accentColor = actIcon.tint,
+                                onClick = {
+                                    if (isMinutes) onLogQuick(act, amt, 1)
+                                    else onLogQuick(act, null, amt)
+                                }
+                            )
+                        }
+                        ForgeActionPill(
+                            text = "Custom Amount",
+                            isPrimary = false,
+                            accentColor = Emerald500,
+                            onClick = { customAddItem = item }
+                        )
                     }
 
                     if (item.showNextGoalCard && goal > 0) {

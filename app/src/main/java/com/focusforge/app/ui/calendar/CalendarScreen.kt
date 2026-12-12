@@ -3,6 +3,7 @@ package com.focusforge.app.ui.calendar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,13 +27,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CheckBox
 import androidx.compose.material.icons.filled.CheckBoxOutlineBlank
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Loop
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -610,6 +616,8 @@ fun CalendarScreen(
                     TasksListView(
                         tasks = uiState.allTasks,
                         onTickTask = viewModel::onTickTask,
+                        onAdvancePriority = viewModel::advanceTaskPriority,
+                        onRenameGroup = viewModel::renameTaskGroup,
                         onLogTaskStep = viewModel::logTaskStep,
                         onStartTimerForTask = viewModel::startTimerForTask,
                         onEditTask = viewModel::openEditTaskEditor,
@@ -667,10 +675,8 @@ fun CalendarScreen(
 
 private enum class TaskOrganizationMode(val label: String) {
     TODAY("Today"),
-    BY_PRIORITY("Priority"),
-    BY_GROUP("Groups"),
-    BY_DATE("Dates"),
-    COMPLETED("Completed")
+    COMPLETED("Completed"),
+    ALL("All")
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -678,6 +684,8 @@ private enum class TaskOrganizationMode(val label: String) {
 private fun TasksListView(
     tasks: List<TaskEntity>,
     onTickTask: (TaskEntity) -> Unit,
+    onAdvancePriority: (TaskEntity) -> Unit,
+    onRenameGroup: (String, String) -> Unit,
     onLogTaskStep: (TaskEntity) -> Unit,
     onStartTimerForTask: (TaskEntity) -> Unit,
     onEditTask: (TaskEntity) -> Unit,
@@ -689,7 +697,7 @@ private fun TasksListView(
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("No tasks yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Capture a prioritized task in seconds — group related work or track 1-tap steps.",
+                    "Use + New Task above to capture Inbox, Scheduled, Recurring, or Someday tasks.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -699,52 +707,179 @@ private fun TasksListView(
         return
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
     val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
+    val todayIso = remember {
+        com.focusforge.app.scheduling.DayTimelineAggregator.isoDayFromDateKey(todayKey)
+    }
     var orgMode by rememberSaveable { mutableStateOf(TaskOrganizationMode.TODAY) }
     var selectedGroupFilter by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var groupMenuExpanded by remember { mutableStateOf(false) }
+    var groupOrderVersion by remember { mutableIntStateOf(0) }
+    var showGroupManager by remember { mutableStateOf(false) }
 
-    val availableGroups = remember(tasks) {
-        tasks.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct().sorted()
+    val rawGroupNames = remember(tasks) {
+        tasks.mapNotNull { it.groupName.trim().takeIf { g -> g.isNotEmpty() } }.distinct()
     }
-    val hasUngrouped = remember(tasks) { tasks.any { it.groupName.isBlank() } }
+    val orderedGroups = remember(rawGroupNames, groupOrderVersion) {
+        com.focusforge.app.data.repository.TaskGroupPriorityStorage.getOrderedGroups(context, rawGroupNames)
+    }
+    val groupRankMap = remember(orderedGroups) {
+        orderedGroups.mapIndexed { idx, name -> name.lowercase() to (idx + 1) }.toMap()
+    }
+
+    if (showGroupManager) {
+        var renamingGroup by remember { mutableStateOf<String?>(null) }
+        var renameDraft by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showGroupManager = false },
+            title = { Text("Task Groups & Priority Order") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tap ↑ to move a group forward in priority (#1 runs first). Tap a group name to rename it with a number or title.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (orderedGroups.isEmpty()) {
+                        Text("All tasks are currently in Inbox.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        orderedGroups.forEachIndexed { idx, grp ->
+                            val rank = idx + 1
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "#$rank  $grp",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                renamingGroup = grp
+                                                renameDraft = grp
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.Edit, contentDescription = "Rename $grp", modifier = Modifier.size(16.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                com.focusforge.app.data.repository.TaskGroupPriorityStorage.moveGroupForward(
+                                                    context,
+                                                    grp,
+                                                    rawGroupNames
+                                                )
+                                                groupOrderVersion++
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(Icons.Default.ArrowUpward, contentDescription = "Move $grp forward", modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    renamingGroup?.let { oldG ->
+                        OutlinedTextField(
+                            value = renameDraft,
+                            onValueChange = { renameDraft = it },
+                            label = { Text("Rename \"$oldG\"") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                if (renameDraft.isNotBlank()) {
+                                    onRenameGroup(oldG, renameDraft.trim())
+                                    if (selectedGroupFilter.equals(oldG, ignoreCase = true)) {
+                                        selectedGroupFilter = renameDraft.trim()
+                                    }
+                                }
+                                renamingGroup = null
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Save Name") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGroupManager = false }) { Text("Done") }
+            }
+        )
+    }
+
     val filteredTasks = remember(tasks, selectedGroupFilter, searchQuery) {
         val activeFilter = selectedGroupFilter
         val q = searchQuery.trim().lowercase()
         tasks.filter { task ->
             val groupMatch = when {
                 activeFilter == null -> true
-                activeFilter == "Ungrouped" -> task.groupName.isBlank()
+                activeFilter == "Inbox" -> task.groupName.isBlank() || (task.dueDate == null && !task.isRecurring && !task.isSomeday)
                 else -> task.groupName.equals(activeFilter, ignoreCase = true)
             }
             val queryMatch = if (q.isEmpty()) true else {
                 task.title.lowercase().contains(q) ||
                     task.groupName.lowercase().contains(q) ||
+                    task.labelsCsv.lowercase().contains(q) ||
                     task.location.lowercase().contains(q) ||
                     task.nextSteps.lowercase().contains(q)
             }
             groupMatch && queryMatch
         }
     }
-    val activeOnlyTasks = remember(filteredTasks) {
-        filteredTasks.filter { it.status != TaskStatus.DONE.name }
-    }
-    val completedTasks = remember(filteredTasks) {
-        filteredTasks.filter { it.status == TaskStatus.DONE.name }
-            .sortedByDescending { it.doneAt ?: it.updatedAt }
-    }
-    val todayAllTasks = remember(filteredTasks, todayKey) {
+
+    val todayScheduledAndRecurring = remember(filteredTasks, todayKey, todayIso) {
         filteredTasks.filter { task ->
-            val doneToday = task.status == TaskStatus.DONE.name && task.doneAt?.let {
-                ActivityProgressCalculator.dateKey(it) == todayKey
-            } == true
-            val dueToday = task.dueDate == todayKey || task.scheduledDate == todayKey
-            val overdueOpen = task.status != TaskStatus.DONE.name && task.dueDate != null && task.dueDate < todayKey
-            val inboxOpen = task.status != TaskStatus.DONE.name && task.dueDate == null
-            doneToday || dueToday || overdueOpen || inboxOpen
+            val isDoneToday = ActivityProgressCalculator.isTaskDoneOnDate(task, todayKey)
+            val isDueToday = task.dueDate == todayKey || task.scheduledDate == todayKey
+            val isOverdue = !isDoneToday && !task.isRecurring && !task.isSomeday && task.dueDate != null && task.dueDate < todayKey
+            val isRecurringToday = task.isRecurring && todayIso in task.parsedRecurringDays()
+            val doneTodayFromInbox = isDoneToday && task.dueDate == null && !task.isRecurring
+            !doneTodayFromInbox && (isDueToday || isOverdue || isRecurringToday || (isDoneToday && task.dueDate != null))
         }.sortedWith(
-            compareBy<TaskEntity> { it.status == TaskStatus.DONE.name }
+            compareBy<TaskEntity> { ActivityProgressCalculator.isTaskDoneOnDate(it, todayKey) }
+                .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                .thenByDescending { it.createdAt }
+        )
+    }
+    val todayInboxTasks = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { task ->
+            !task.isRecurring && !task.isSomeday && task.dueDate == null
+        }.filter { task ->
+            val doneOnDifferentDay = task.status == TaskStatus.DONE.name &&
+                task.doneAt?.let { ActivityProgressCalculator.dateKey(it) != todayKey } == true
+            !doneOnDifferentDay
+        }.sortedWith(
+            compareBy<TaskEntity> { ActivityProgressCalculator.isTaskDoneOnDate(it, todayKey) }
+                .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                .thenByDescending { it.createdAt }
+        )
+    }
+    val completedTasks = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { task ->
+            task.status == TaskStatus.DONE.name && task.doneAt != null ||
+                (!task.isRecurring && task.status == TaskStatus.DONE.name)
+        }.sortedByDescending { it.doneAt ?: it.updatedAt }
+    }
+    val allActiveTasks = remember(filteredTasks, todayKey) {
+        filteredTasks.filter { task ->
+            if (task.isRecurring) true else task.status != TaskStatus.DONE.name
+        }.sortedWith(
+            compareBy<TaskEntity> { it.isSomeday }
+                .thenBy { groupRankMap[it.groupName.trim().lowercase()] ?: Int.MAX_VALUE }
                 .thenBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
                 .thenByDescending { it.createdAt }
         )
@@ -752,168 +887,156 @@ private fun TasksListView(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 92.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "tasks_search_bar") {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search tasks by title, group, or place...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search tasks") },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+        item(key = "tasks_search_and_group_row") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search tasks...", maxLines = 1) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search tasks", modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1.15f)
+                )
+
+                ExposedDropdownMenuBox(
+                    expanded = groupMenuExpanded,
+                    onExpandedChange = { groupMenuExpanded = !groupMenuExpanded },
+                    modifier = Modifier.weight(0.85f)
+                ) {
+                    val activeGroupLabel = when (selectedGroupFilter) {
+                        null -> "All Groups"
+                        "Inbox" -> "Inbox"
+                        else -> {
+                            val r = groupRankMap[selectedGroupFilter!!.lowercase()]
+                            if (r != null) "#$r ${selectedGroupFilter}" else selectedGroupFilter!!
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        item(key = "tasks_full_form_cta") {
-            ForgeCard(
-                level = GlassLevel.SUBTLE,
-                borderColor = Emerald500.copy(alpha = 0.35f),
-                onClick = onAddTask
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Plan a Task with Priority & Group",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
+                    OutlinedTextField(
+                        value = activeGroupLabel,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Group") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = groupMenuExpanded,
+                        onDismissRequest = { groupMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("All Groups (${tasks.size})") },
+                            onClick = {
+                                selectedGroupFilter = null
+                                groupMenuExpanded = false
+                            }
                         )
-                        Text(
-                            text = "Pick Do Now, Plan, Quick or Later • group tasks • log 1-tap steps",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        DropdownMenuItem(
+                            text = {
+                                val inboxCnt = tasks.count { it.groupName.isBlank() || (it.dueDate == null && !it.isRecurring && !it.isSomeday) }
+                                Text("Inbox ($inboxCnt)")
+                            },
+                            onClick = {
+                                selectedGroupFilter = "Inbox"
+                                groupMenuExpanded = false
+                            }
+                        )
+                        orderedGroups.forEach { grp ->
+                            val cnt = tasks.count { it.groupName.equals(grp, ignoreCase = true) }
+                            val rank = groupRankMap[grp.lowercase()]
+                            DropdownMenuItem(
+                                text = { Text("${if (rank != null) "#$rank " else ""}$grp ($cnt)") },
+                                onClick = {
+                                    selectedGroupFilter = grp
+                                    groupMenuExpanded = false
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "⚙ Rank & Rename Groups",
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            onClick = {
+                                groupMenuExpanded = false
+                                showGroupManager = true
+                            }
                         )
                     }
-                    ForgeActionPill(
-                        text = "+ Plan Task",
-                        isPrimary = true,
-                        onClick = onAddTask
-                    )
                 }
             }
         }
 
-        item(key = "tasks_org_controls") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    TaskOrganizationMode.entries.forEach { mode ->
-                        val badgeCount = when (mode) {
-                            TaskOrganizationMode.TODAY -> todayAllTasks.size
-                            TaskOrganizationMode.COMPLETED -> completedTasks.size
-                            else -> null
-                        }
-                        FilterChip(
-                            selected = orgMode == mode,
-                            onClick = { orgMode = mode },
-                            label = {
-                                Text(if (badgeCount != null) "${mode.label} ($badgeCount)" else mode.label)
-                            }
-                        )
+        item(key = "tasks_three_filters") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TaskOrganizationMode.entries.forEach { mode ->
+                    val badgeCount = when (mode) {
+                        TaskOrganizationMode.TODAY -> todayScheduledAndRecurring.size + todayInboxTasks.size
+                        TaskOrganizationMode.COMPLETED -> completedTasks.size
+                        TaskOrganizationMode.ALL -> allActiveTasks.size
                     }
-                }
-                if (availableGroups.isNotEmpty() || hasUngrouped) {
-                    ExposedDropdownMenuBox(
-                        expanded = groupMenuExpanded,
-                        onExpandedChange = { groupMenuExpanded = !groupMenuExpanded },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        val activeGroupLabel = when (selectedGroupFilter) {
-                            null -> "All Groups (${tasks.size})"
-                            "Ungrouped" -> "Ungrouped (${tasks.count { it.groupName.isBlank() }})"
-                            else -> "$selectedGroupFilter (${tasks.count { it.groupName.equals(selectedGroupFilter, ignoreCase = true) }})"
-                        }
-                        OutlinedTextField(
-                            value = activeGroupLabel,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Filter by Group") },
-                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = groupMenuExpanded) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                        )
-                        ExposedDropdownMenu(
-                            expanded = groupMenuExpanded,
-                            onDismissRequest = { groupMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("All Groups (${tasks.size})") },
-                                onClick = {
-                                    selectedGroupFilter = null
-                                    groupMenuExpanded = false
-                                }
-                            )
-                            if (hasUngrouped) {
-                                DropdownMenuItem(
-                                    text = { Text("Ungrouped (${tasks.count { it.groupName.isBlank() }})") },
-                                    onClick = {
-                                        selectedGroupFilter = "Ungrouped"
-                                        groupMenuExpanded = false
-                                    }
-                                )
-                            }
-                            availableGroups.forEach { grp ->
-                                val cnt = tasks.count { it.groupName.equals(grp, ignoreCase = true) }
-                                DropdownMenuItem(
-                                    text = { Text("$grp ($cnt)") },
-                                    onClick = {
-                                        selectedGroupFilter = grp
-                                        groupMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
+                    FilterChip(
+                        selected = orgMode == mode,
+                        onClick = { orgMode = mode },
+                        label = { Text("${mode.label} ($badgeCount)") },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
 
         when (orgMode) {
             TaskOrganizationMode.TODAY -> {
-                val todayOpen = todayAllTasks.filter { it.status != TaskStatus.DONE.name }
-                val todayDone = todayAllTasks.filter { it.status == TaskStatus.DONE.name }
-                if (todayAllTasks.isEmpty()) {
+                if (todayScheduledAndRecurring.isEmpty() && todayInboxTasks.isEmpty()) {
                     item(key = "today_empty") {
                         Text(
-                            text = "No tasks due or completed today.",
+                            text = "No tasks in Today or Inbox.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
                 } else {
-                    if (todayOpen.isNotEmpty()) {
-                        item(key = "today_open_header") {
+                    if (todayScheduledAndRecurring.isNotEmpty()) {
+                        item(key = "today_sched_header") {
                             Text(
-                                text = "Today • Remaining (${todayOpen.size})",
+                                text = "Today & Recurring (${todayScheduledAndRecurring.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        items(todayOpen, key = { it.id }) { task ->
+                        items(todayScheduledAndRecurring, key = { "ts_${it.id}" }) { task ->
                             TaskRowCard(
                                 task = task,
+                                todayKey = todayKey,
+                                groupRank = groupRankMap[task.groupName.trim().lowercase()],
                                 onTick = { onTickTask(task) },
+                                onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
                                 onStartFocus = { onStartTimerForTask(task) },
                                 onEdit = { onEditTask(task) },
@@ -921,115 +1044,28 @@ private fun TasksListView(
                             )
                         }
                     }
-                    if (todayDone.isNotEmpty()) {
-                        item(key = "today_done_header") {
+                    if (todayInboxTasks.isNotEmpty()) {
+                        item(key = "today_inbox_header") {
                             Text(
-                                text = "Today • Completed (${todayDone.size})",
+                                text = "Inbox (${todayInboxTasks.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = Emerald500
+                                color = Indigo500
                             )
                         }
-                        items(todayDone, key = { "today_done_${it.id}" }) { task ->
+                        items(todayInboxTasks, key = { "ti_${it.id}" }) { task ->
                             TaskRowCard(
                                 task = task,
+                                todayKey = todayKey,
+                                groupRank = groupRankMap[task.groupName.trim().lowercase()],
                                 onTick = { onTickTask(task) },
+                                onAdvancePriority = { onAdvancePriority(task) },
                                 onLogStep = { onLogTaskStep(task) },
                                 onStartFocus = { onStartTimerForTask(task) },
                                 onEdit = { onEditTask(task) },
                                 onDelete = { onDeleteTask(task) }
                             )
                         }
-                    }
-                }
-            }
-            TaskOrganizationMode.BY_PRIORITY -> {
-                TaskPriority.entries.forEach { pri ->
-                    val bucket = activeOnlyTasks.filter {
-                        TaskPriority.fromStringOrDefault(it.priority) == pri
-                    }
-                    if (bucket.isNotEmpty()) {
-                        item(key = "pri_header_${pri.name}") {
-                            Text(
-                                text = "${pri.shortLabel} (${pri.meaning}) • ${bucket.size}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = when (pri) {
-                                    TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
-                                    TaskPriority.PLAN -> Indigo500
-                                    TaskPriority.QUICK -> Amber500
-                                    TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        items(bucket, key = { it.id }) { task ->
-                            TaskRowCard(
-                                task = task,
-                                onTick = { onTickTask(task) },
-                                onLogStep = { onLogTaskStep(task) },
-                                onStartFocus = { onStartTimerForTask(task) },
-                                onEdit = { onEditTask(task) },
-                                onDelete = { onDeleteTask(task) }
-                            )
-                        }
-                    }
-                }
-            }
-            TaskOrganizationMode.BY_GROUP -> {
-                val grouped = activeOnlyTasks.groupBy { it.groupName.trim().ifBlank { "General / Inbox" } }
-                    .toSortedMap(compareBy<String> { it == "General / Inbox" }.thenBy { it })
-                grouped.forEach { (grpName, grpTasks) ->
-                    item(key = "grp_header_$grpName") {
-                        Text(
-                            text = "$grpName • ${grpTasks.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    items(
-                        grpTasks.sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder },
-                        key = { it.id }
-                    ) { task ->
-                        TaskRowCard(
-                            task = task,
-                            onTick = { onTickTask(task) },
-                            onLogStep = { onLogTaskStep(task) },
-                            onStartFocus = { onStartTimerForTask(task) },
-                            onEdit = { onEditTask(task) },
-                            onDelete = { onDeleteTask(task) }
-                        )
-                    }
-                }
-            }
-            TaskOrganizationMode.BY_DATE -> {
-                val scheduled = activeOnlyTasks.filter { it.dueDate != null }
-                    .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
-                val inbox = activeOnlyTasks.filter { it.dueDate == null }
-                    .sortedBy { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
-                if (scheduled.isNotEmpty()) {
-                    item { Text("Today & Upcoming", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-                    items(scheduled, key = { it.id }) { task ->
-                        TaskRowCard(
-                            task = task,
-                            onTick = { onTickTask(task) },
-                            onLogStep = { onLogTaskStep(task) },
-                            onStartFocus = { onStartTimerForTask(task) },
-                            onEdit = { onEditTask(task) },
-                            onDelete = { onDeleteTask(task) }
-                        )
-                    }
-                }
-                if (inbox.isNotEmpty()) {
-                    item { Text("Inbox", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
-                    items(inbox, key = { it.id }) { task ->
-                        TaskRowCard(
-                            task = task,
-                            onTick = { onTickTask(task) },
-                            onLogStep = { onLogTaskStep(task) },
-                            onStartFocus = { onStartTimerForTask(task) },
-                            onEdit = { onEditTask(task) },
-                            onDelete = { onDeleteTask(task) }
-                        )
                     }
                 }
             }
@@ -1044,18 +1080,137 @@ private fun TasksListView(
                         )
                     }
                 } else {
-                    item(key = "completed_header") {
-                        Text(
-                            text = "Completed Tasks • ${completedTasks.size}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Emerald500
-                        )
+                    val completedDated = completedTasks.filter { it.dueDate != null || it.isRecurring }
+                    val completedInbox = completedTasks.filter { it.dueDate == null && !it.isRecurring }
+                    if (completedDated.isNotEmpty()) {
+                        item(key = "completed_dated_header") {
+                            Text(
+                                text = "Completed • Scheduled & Recurring (${completedDated.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Emerald500
+                            )
+                        }
+                        items(completedDated, key = { "cd_${it.id}" }) { task ->
+                            TaskRowCard(
+                                task = task,
+                                todayKey = todayKey,
+                                groupRank = groupRankMap[task.groupName.trim().lowercase()],
+                                forceCompletedDisplay = true,
+                                onTick = { onTickTask(task) },
+                                onAdvancePriority = { onAdvancePriority(task) },
+                                onLogStep = { onLogTaskStep(task) },
+                                onStartFocus = { onStartTimerForTask(task) },
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) }
+                            )
+                        }
                     }
-                    items(completedTasks, key = { "done_${it.id}" }) { task ->
+                    if (completedInbox.isNotEmpty()) {
+                        item(key = "completed_inbox_header") {
+                            Text(
+                                text = "Completed • Inbox (${completedInbox.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Indigo500
+                            )
+                        }
+                        items(completedInbox, key = { "ci_${it.id}" }) { task ->
+                            TaskRowCard(
+                                task = task,
+                                todayKey = todayKey,
+                                groupRank = groupRankMap[task.groupName.trim().lowercase()],
+                                forceCompletedDisplay = true,
+                                onTick = { onTickTask(task) },
+                                onAdvancePriority = { onAdvancePriority(task) },
+                                onLogStep = { onLogTaskStep(task) },
+                                onStartFocus = { onStartTimerForTask(task) },
+                                onEdit = { onEditTask(task) },
+                                onDelete = { onDeleteTask(task) }
+                            )
+                        }
+                    }
+                }
+            }
+            TaskOrganizationMode.ALL -> {
+                val somedayTasks = allActiveTasks.filter { it.isSomeday }
+                val regularActive = allActiveTasks.filter { !it.isSomeday }
+                val groupedBuckets = regularActive.groupBy { it.groupName.trim().ifBlank { "Inbox" } }
+                val orderedBucketNames = buildList {
+                    orderedGroups.forEach { g ->
+                        if (groupedBuckets.containsKey(g)) add(g)
+                    }
+                    groupedBuckets.keys.filter { it != "Inbox" && it !in this }.sorted().forEach { add(it) }
+                    if (groupedBuckets.containsKey("Inbox")) add("Inbox")
+                }
+                orderedBucketNames.forEach { grpName ->
+                    val grpTasks = groupedBuckets[grpName].orEmpty()
+                    val rank = groupRankMap[grpName.lowercase()]
+                    item(key = "all_grp_header_$grpName") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${if (rank != null) "#$rank " else ""}$grpName • ${grpTasks.size}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (grpName == "Inbox") Indigo500 else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (grpName != "Inbox" && orderedGroups.size > 1) {
+                                ForgeActionPill(
+                                    text = "Move Up ↑",
+                                    isPrimary = false,
+                                    accentColor = Indigo500,
+                                    onClick = {
+                                        com.focusforge.app.data.repository.TaskGroupPriorityStorage.moveGroupForward(
+                                            context,
+                                            grpName,
+                                            rawGroupNames
+                                        )
+                                        groupOrderVersion++
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    items(
+                        grpTasks.sortedWith(
+                            compareBy<TaskEntity> { TaskPriority.fromStringOrDefault(it.priority).sortOrder }
+                                .thenByDescending { it.createdAt }
+                        ),
+                        key = { "all_${it.id}" }
+                    ) { task ->
                         TaskRowCard(
                             task = task,
+                            todayKey = todayKey,
+                            groupRank = rank,
                             onTick = { onTickTask(task) },
+                            onAdvancePriority = { onAdvancePriority(task) },
+                            onLogStep = { onLogTaskStep(task) },
+                            onStartFocus = { onStartTimerForTask(task) },
+                            onEdit = { onEditTask(task) },
+                            onDelete = { onDeleteTask(task) }
+                        )
+                    }
+                }
+                if (somedayTasks.isNotEmpty()) {
+                    item(key = "all_someday_header") {
+                        Text(
+                            text = "Someday (${somedayTasks.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    items(somedayTasks, key = { "sd_${it.id}" }) { task ->
+                        TaskRowCard(
+                            task = task,
+                            todayKey = todayKey,
+                            groupRank = groupRankMap[task.groupName.trim().lowercase()],
+                            onTick = { onTickTask(task) },
+                            onAdvancePriority = { onAdvancePriority(task) },
                             onLogStep = { onLogTaskStep(task) },
                             onStartFocus = { onStartTimerForTask(task) },
                             onEdit = { onEditTask(task) },
@@ -1072,15 +1227,18 @@ private fun TasksListView(
 @Composable
 private fun TaskRowCard(
     task: TaskEntity,
+    todayKey: String = ActivityProgressCalculator.dateKey(System.currentTimeMillis()),
+    groupRank: Int? = null,
+    forceCompletedDisplay: Boolean = false,
     onTick: () -> Unit,
+    onAdvancePriority: () -> Unit = {},
     onLogStep: () -> Unit,
     onStartFocus: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isDone = task.status == TaskStatus.DONE.name
-    val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
-    val isOverdue = !isDone && task.dueDate != null && task.dueDate < todayKey
+    val isDone = forceCompletedDisplay || ActivityProgressCalculator.isTaskDoneOnDate(task, todayKey)
+    val isOverdue = !isDone && !task.isRecurring && !task.isSomeday && task.dueDate != null && task.dueDate < todayKey
     val isDueToday = !isDone && task.dueDate == todayKey
     val priority = TaskPriority.fromStringOrDefault(task.priority)
     val priorityColor = when (priority) {
@@ -1089,6 +1247,8 @@ private fun TaskRowCard(
         TaskPriority.QUICK -> Amber500
         TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
     }
+    val tags = remember(task.labelsCsv) { task.parsedLabels() }
+    val recDays = remember(task.recurringDaysCsv) { task.parsedRecurringDays() }
 
     ForgeCard(
         onClick = onEdit,
@@ -1122,11 +1282,12 @@ private fun TaskRowCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Surface(
+                            onClick = onAdvancePriority,
                             shape = RoundedCornerShape(999.dp),
                             color = priorityColor.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = priority.shortLabel,
+                                text = priority.numberedLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = priorityColor,
@@ -1139,9 +1300,69 @@ private fun TaskRowCard(
                                 color = MaterialTheme.colorScheme.secondaryContainer
                             ) {
                                 Text(
-                                    text = task.groupName,
+                                    text = "${if (groupRank != null) "#$groupRank " else ""}${task.groupName}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else if (task.dueDate == null && !task.isRecurring && !task.isSomeday) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Indigo500.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "Inbox",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Indigo500,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (recDays.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Emerald500.copy(alpha = 0.14f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Default.Loop, contentDescription = null, tint = Emerald500, modifier = Modifier.size(11.dp))
+                                    Text(
+                                        text = recDays.sorted().joinToString(",") { CalendarViewModel.isoDayShortName(it).take(2) },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Emerald500
+                                    )
+                                }
+                            }
+                        }
+                        if (task.isSomeday) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "Someday",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        tags.forEach { tag ->
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Amber500.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Amber500,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
@@ -1197,7 +1418,7 @@ private fun TaskRowCard(
                             }
                             if (task.status != TaskStatus.OPEN.name) {
                                 Text(
-                                    text = task.status,
+                                    text = if (isDone) "DONE" else task.status,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1250,11 +1471,10 @@ private fun ActivitiesListView(
     onAddActivity: () -> Unit,
     onOpenPrivateVault: () -> Unit
 ) {
-    var adjustingItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
-    var customAddItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
+    var activeAmountDialogItem by remember { mutableStateOf<ActivityProgressItem?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
-    customAddItem?.let { target ->
+    activeAmountDialogItem?.let { target ->
         val act = target.activity
         val isMinutes = act.goalType.startsWith("MINUTES_")
         val isSteps = !isMinutes && act.nextSteps.trim().equals("steps", ignoreCase = true)
@@ -1263,9 +1483,11 @@ private fun ActivitiesListView(
             act.nextSteps.isNotBlank() -> act.nextSteps.trim()
             else -> "count"
         }
-        var addAmountDraft by remember(target.activity.id) {
+        var isSetTotalMode by remember(target.activity.id) { mutableStateOf(false) }
+        var amountDraft by remember(target.activity.id, isSetTotalMode) {
             mutableStateOf(
-                when {
+                if (isSetTotalMode) target.todayProgress.toString()
+                else when {
                     isMinutes -> "90"
                     isSteps -> "2000"
                     else -> "5"
@@ -1273,26 +1495,65 @@ private fun ActivitiesListView(
             )
         }
         AlertDialog(
-            onDismissRequest = { customAddItem = null },
-            title = { Text("Log $unitLabel • ${act.name}") },
+            onDismissRequest = { activeAmountDialogItem = null },
+            title = { Text("${act.name} • Log $unitLabel") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Today so far: ${target.todayProgress} $unitLabel. Add a session or custom amount below.",
+                        text = "Today so far: ${target.todayProgress} $unitLabel",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    OutlinedTextField(
-                        value = addAmountDraft,
-                        onValueChange = { raw -> addAmountDraft = raw.filter { it.isDigit() }.take(6) },
-                        label = { Text("Amount to add ($unitLabel)") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = !isSetTotalMode,
+                            onClick = { isSetTotalMode = false },
+                            label = { Text("Add Amount") }
+                        )
+                        FilterChip(
+                            selected = isSetTotalMode,
+                            onClick = { isSetTotalMode = true },
+                            label = { Text("Set Today's Total") }
+                        )
+                    }
+                    val step = when {
+                        isMinutes -> 15
+                        isSteps -> 500
+                        else -> 1
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val cur = amountDraft.toIntOrNull() ?: 0
+                                amountDraft = (cur - step).coerceAtLeast(if (isSetTotalMode) 0 else 1).toString()
+                            }
+                        ) {
+                            Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
+                        }
+                        OutlinedTextField(
+                            value = amountDraft,
+                            onValueChange = { raw -> amountDraft = raw.filter { it.isDigit() }.take(6) },
+                            label = { Text(if (isSetTotalMode) "Total ($unitLabel)" else "Add ($unitLabel)") },
+                            singleLine = true,
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val cur = amountDraft.toIntOrNull() ?: 0
+                                amountDraft = (cur + step).coerceAtMost(999_999).toString()
+                            }
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(16.dp))
+                        }
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val presets = when {
                             isMinutes -> listOf(15, 30, 45, 60, 90, 120)
@@ -1301,97 +1562,56 @@ private fun ActivitiesListView(
                         }
                         presets.forEach { preset ->
                             FilterChip(
-                                selected = addAmountDraft.toIntOrNull() == preset,
-                                onClick = { addAmountDraft = preset.toString() },
-                                label = { Text(if (isMinutes) "+${preset}m" else "+$preset") }
+                                selected = amountDraft.toIntOrNull() == preset,
+                                onClick = { amountDraft = preset.toString() },
+                                label = {
+                                    val prefix = if (isSetTotalMode) "" else "+"
+                                    Text(if (isMinutes) "$prefix${preset}m" else "$prefix$preset")
+                                }
                             )
                         }
                     }
+                    if (target.todayProgress > 0) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onUndoToday(act)
+                                    activeAmountDialogItem = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Undo Last")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onSetTodayTotal(act, 0)
+                                    activeAmountDialogItem = null
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reset 0", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val amt = (addAmountDraft.toIntOrNull() ?: 0).coerceAtLeast(1)
-                        if (isMinutes) {
-                            onLogQuick(act, amt, 1)
+                        val amt = amountDraft.toIntOrNull() ?: 0
+                        if (isSetTotalMode) {
+                            onSetTodayTotal(act, amt.coerceAtLeast(0))
                         } else {
-                            onLogQuick(act, null, amt)
+                            val addAmt = amt.coerceAtLeast(1)
+                            if (isMinutes) onLogQuick(act, addAmt, 1)
+                            else onLogQuick(act, null, addAmt)
                         }
-                        customAddItem = null
+                        activeAmountDialogItem = null
                     }
-                ) { Text("Add to Today") }
+                ) { Text(if (isSetTotalMode) "Save Total" else "Add Progress") }
             },
             dismissButton = {
-                TextButton(onClick = { customAddItem = null }) { Text("Cancel") }
-            }
-        )
-    }
-
-    adjustingItem?.let { target ->
-        val act = target.activity
-        val isMinutes = act.goalType.startsWith("MINUTES_")
-        val unitLabel = when {
-            isMinutes -> "minutes"
-            act.nextSteps.isNotBlank() -> act.nextSteps.trim()
-            else -> "count"
-        }
-        var draftVal by remember(target.todayProgress) { mutableStateOf(target.todayProgress.toString()) }
-        AlertDialog(
-            onDismissRequest = { adjustingItem = null },
-            title = { Text("Fix Today's Status • ${act.name}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Logged today: ${target.todayProgress} $unitLabel. Update or reset if you tapped by mistake.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = draftVal,
-                        onValueChange = { raw -> draftVal = raw.filter { it.isDigit() }.take(6) },
-                        label = { Text("Today's total ($unitLabel)") },
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                onUndoToday(act)
-                                adjustingItem = null
-                            },
-                            enabled = target.todayProgress > 0,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Undo Last")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                onSetTodayTotal(act, 0)
-                                adjustingItem = null
-                            },
-                            enabled = target.todayProgress > 0,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Reset to 0", color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onSetTodayTotal(act, draftVal.toIntOrNull() ?: 0)
-                        adjustingItem = null
-                    }
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { adjustingItem = null }) { Text("Cancel") }
+                TextButton(onClick = { activeAmountDialogItem = null }) { Text("Cancel") }
             }
         )
     }
@@ -1439,69 +1659,83 @@ private fun ActivitiesListView(
         g > 0 && it.activity.goalType != ActivityGoalType.NONE.name && it.weeklyProgress >= g
     }
     val inProgressCount = (allGoodItems.size - notStartedCount - goalHitCount).coerceAtLeast(0)
+    val daysLeftInWeek = remember { ActivityProgressCalculator.daysRemainingInWeek() }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "activities_search_bar") {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search activities by name, unit, or place...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search activities") },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+        item(key = "activities_compact_search_and_status") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search activities...", maxLines = 1) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search activities", modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (notStartedCount > 0) Amber500.copy(alpha = 0.14f) else Emerald500.copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (notStartedCount > 0) Amber500.copy(alpha = 0.4f) else Emerald500.copy(alpha = 0.4f)
+                        ),
+                        modifier = Modifier.combinedClickable(
+                            onClick = {},
+                            onDoubleClick = onOpenPrivateVault
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text(
+                                text = "$goalHitCount/${allGoodItems.size} hit",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (notStartedCount > 0) Amber500 else Emerald500
+                            )
+                            Text(
+                                text = if (notStartedCount > 0) "$notStartedCount at 0" else "All active",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        item(key = "activities_summary_banner") {
-            ForgeCard(
-                modifier = Modifier.combinedClickable(
-                    onClick = {},
-                    onDoubleClick = onOpenPrivateVault
-                ),
-                borderColor = if (notStartedCount > 0 || inProgressCount > 0) {
-                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-                } else {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
                 }
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "$notStartedCount not started · $inProgressCount in progress · $goalHitCount goal hit",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = when {
-                            notStartedCount > 0 -> "You have $notStartedCount ${if (notStartedCount == 1) "activity" else "activities"} not started yet — tap Start / Log below."
-                            inProgressCount > 0 -> "Keep going — $inProgressCount ${if (inProgressCount == 1) "activity still needs" else "activities still need"} progress to hit your goal."
-                            else -> "All activity goals hit! Tap Log + anytime to record extra sessions."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                if (notStartedCount > 0) {
+                    val zeroNames = allGoodItems.filter { it.weeklyProgress <= 0 }.take(2).joinToString(" & ") { it.activity.name }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Amber500.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Amber500.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(onClick = {}, onDoubleClick = onOpenPrivateVault)
                     ) {
-                        ForgeActionPill(
-                            text = "+ Plan Activity",
-                            isPrimary = true,
-                            onClick = onAddActivity
+                        Text(
+                            text = if (daysLeftInWeek <= 3) {
+                                "$daysLeftInWeek day(s) left this week — $zeroNames is still at 0. One tiny step today turns the week around!"
+                            } else {
+                                "Break the zero: $zeroNames hasn't started yet. Even 1 small rep today builds tomorrow's streak."
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
@@ -1513,6 +1747,8 @@ private fun ActivitiesListView(
             val goal = act.goalValue ?: 0
             val hasGoal = goal > 0 && act.goalType != ActivityGoalType.NONE.name
             val (_, _, periodLabel) = ActivityProgressCalculator.periodBounds(act.goalType)
+            val isWeeklyGoal = act.goalType == ActivityGoalType.TIMES_PER_WEEK.name ||
+                act.goalType == ActivityGoalType.MINUTES_PER_WEEK.name
             val isMinutes = act.goalType.startsWith("MINUTES_")
             val customUnit = act.nextSteps.trim()
             val unit = when {
@@ -1530,25 +1766,30 @@ private fun ActivitiesListView(
             }
             val statusLabel = when {
                 isCompleted -> "✓ Goal Hit"
-                isNotStarted -> "Not Started"
+                isNotStarted -> if (isWeeklyGoal) "No Log Yet This Week" else "Needs Kickoff"
                 else -> "In Progress"
             }
             val statusContainerColor = when {
                 isCompleted -> MaterialTheme.colorScheme.primaryContainer
-                isNotStarted -> MaterialTheme.colorScheme.secondaryContainer
+                isNotStarted -> Amber500.copy(alpha = 0.16f)
                 else -> MaterialTheme.colorScheme.surfaceVariant
             }
             val statusTextColor = when {
                 isCompleted -> MaterialTheme.colorScheme.primary
-                isNotStarted -> MaterialTheme.colorScheme.onSecondaryContainer
+                isNotStarted -> Amber500
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }
             val helperHint = when {
-                isCompleted -> "Goal reached!"
-                isNotStarted && hasGoal -> "Ready for your first step · $goal${if (unit.isNotEmpty()) " $unit" else ""} goal"
-                isNotStarted -> "Ready for your first step — tap Start Now"
+                isCompleted -> "Promise kept! Bonus reps build automatic habits."
+                item.yesterdayGoalMet == false -> "Yesterday slipped — make today your comeback win!"
+                isNotStarted && isWeeklyGoal && daysLeftInWeek <= 3 ->
+                    "Still 0 with $daysLeftInWeek day(s) left — reclaim your week with 1 step now!"
+                isNotStarted ->
+                    "0 logged $periodLabel — don't leave yourself waiting. Just 1 small step breaks inertia!"
+                hasGoal && isWeeklyGoal ->
+                    "$remaining${if (unit.isNotEmpty()) " $unit" else ""} left · ~${(remaining + daysLeftInWeek - 1) / daysLeftInWeek}${if (unit.isNotEmpty()) " $unit" else ""}/day keeps pace"
                 hasGoal -> "$remaining${if (unit.isNotEmpty()) " $unit" else ""} left to hit goal"
-                else -> "Active $periodLabel"
+                else -> "Active $periodLabel — every rep counts"
             }
 
             val actContext = androidx.compose.ui.platform.LocalContext.current
@@ -1706,20 +1947,23 @@ private fun ActivitiesListView(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (item.todayProgress > 0) {
-                                OutlinedButton(
-                                    onClick = { adjustingItem = item },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Fix Today", style = MaterialTheme.typography.labelMedium)
-                                }
+                            OutlinedButton(
+                                onClick = { activeAmountDialogItem = item },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Tune, contentDescription = "Log or edit today", modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    if (item.todayProgress > 0) "Adjust / Log" else "Enter Amount",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                             Button(onClick = { onLogQuick(act, null, 1) }) {
                                 Text(
                                     when {
                                         isCompleted -> if (isMinutes) "+15m" else "Log +"
-                                        isNotStarted -> "Start Now"
-                                        else -> if (isMinutes) "+15m" else "Log Progress"
+                                        isNotStarted -> "Break Zero"
+                                        else -> if (isMinutes) "+15m" else "Log +1"
                                     }
                                 )
                             }
@@ -1727,33 +1971,29 @@ private fun ActivitiesListView(
                     }
 
                     val isStepsUnit = !isMinutes && act.nextSteps.trim().equals("steps", ignoreCase = true)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val quickOptions = when {
-                            isMinutes -> listOf(30 to "+30m", 60 to "+60m", 90 to "+90m")
-                            isStepsUnit -> listOf(1000 to "+1k", 5000 to "+5k", 10000 to "+10k")
-                            (goal >= 50) -> listOf(5 to "+5", 10 to "+10", 25 to "+25")
-                            else -> listOf(2 to "+2", 5 to "+5")
+                    val quickOptions = when {
+                        isMinutes -> listOf(30 to "+30m", 60 to "+60m", 90 to "+90m")
+                        isStepsUnit -> listOf(1000 to "+1k", 5000 to "+5k", 10000 to "+10k")
+                        (goal >= 50) -> listOf(5 to "+5", 10 to "+10", 25 to "+25")
+                        else -> emptyList()
+                    }
+                    if (quickOptions.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            quickOptions.forEach { (amt, lbl) ->
+                                ForgeActionPill(
+                                    text = lbl,
+                                    isPrimary = false,
+                                    accentColor = actIcon.tint,
+                                    onClick = {
+                                        if (isMinutes) onLogQuick(act, amt, 1)
+                                        else onLogQuick(act, null, amt)
+                                    }
+                                )
+                            }
                         }
-                        quickOptions.forEach { (amt, lbl) ->
-                            ForgeActionPill(
-                                text = lbl,
-                                isPrimary = false,
-                                accentColor = actIcon.tint,
-                                onClick = {
-                                    if (isMinutes) onLogQuick(act, amt, 1)
-                                    else onLogQuick(act, null, amt)
-                                }
-                            )
-                        }
-                        ForgeActionPill(
-                            text = "Custom Amount",
-                            isPrimary = false,
-                            accentColor = Emerald500,
-                            onClick = { customAddItem = item }
-                        )
                     }
 
                     if (item.showNextGoalCard && goal > 0) {
@@ -1795,7 +2035,9 @@ private fun PrivateHabitVaultDialog(
 ) {
     val spacing = LocalSanctuarySpacing.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val context = androidx.compose.ui.platform.LocalContext.current
     var cravingHelpActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
+    var makeInvisibleActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
 
     val todaySlipsTotal = badItems.sumOf { it.weeklyProgress }
     val todayResistedTotal = badItems.sumOf { it.resistedCount }
@@ -1932,6 +2174,48 @@ private fun PrivateHabitVaultDialog(
                                         }
                                     }
                                 }
+
+                                // Yesterday's log reflection + cue invisibility action
+                                item.yesterdayProgress?.let { ySlips ->
+                                    val yGood = item.yesterdayGoalMet == true && ySlips == 0
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (yGood) Emerald500.copy(alpha = 0.12f) else MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (yGood) Emerald500.copy(alpha = 0.38f) else MaterialTheme.colorScheme.error.copy(alpha = 0.38f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (yGood) {
+                                                    "Yesterday: Clean (0 slips" +
+                                                        (if (item.yesterdayResistedCount > 0) " • ${item.yesterdayResistedCount} resisted" else "") +
+                                                        ")"
+                                                } else {
+                                                    "Yesterday: $ySlips slip(s)" +
+                                                        (if (item.yesterdayResistedCount > 0) " • ${item.yesterdayResistedCount} resisted" else "")
+                                                },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (yGood) adaptiveAccentTextColor(Emerald500, isDark) else MaterialTheme.colorScheme.error
+                                            )
+                                            Text(
+                                                text = if (yGood) {
+                                                    "Strong win yesterday! Keep the trigger invisible and protect the streak today."
+                                                } else {
+                                                    "Slip happened yesterday — don't rely on willpower alone. Hide the cue & add friction now."
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1988,6 +2272,12 @@ private fun PrivateHabitVaultDialog(
                                         }
                                     }
                                 }
+                                ForgeActionPill(
+                                    text = "Make Action Invisible • Hide Cue & Block Apps",
+                                    onClick = { makeInvisibleActivity = act },
+                                    accentColor = if (item.yesterdayGoalMet == false) MaterialTheme.colorScheme.error else Indigo500,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 ForgeActionPill(
                                     text = "Break Craving • Ride the urge",
                                     onClick = { cravingHelpActivity = act },
@@ -2060,6 +2350,87 @@ private fun PrivateHabitVaultDialog(
                     },
                     accentColor = Emerald500,
                     modifier = Modifier.weight(1f)
+                )
+            }
+        )
+    }
+
+    makeInvisibleActivity?.let { targetAct ->
+        var plan by remember(targetAct.id) {
+            mutableStateOf(com.focusforge.app.data.repository.BadHabitInvisibleStorage.load(context, targetAct.id))
+        }
+        ForgeDialogContainer(
+            onDismissRequest = { makeInvisibleActivity = null },
+            title = "Make It Invisible • ${targetAct.name}",
+            subtitle = "1st Law of Breaking Bad Habits: remove the cue so willpower isn't needed",
+            accentColor = Indigo500,
+            content = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.focusforge.app.data.repository.BadHabitInvisibleStorage.defaultSteps.forEach { (stepId, stepLabel) ->
+                        val checked = stepId in plan.checkedSteps
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val nextSteps = if (checked) plan.checkedSteps - stepId else plan.checkedSteps + stepId
+                                    plan = plan.copy(checkedSteps = nextSteps)
+                                    com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = if (checked) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stepLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plan.cueTrigger,
+                        onValueChange = { v -> plan = plan.copy(cueTrigger = v) },
+                        label = { Text("What triggers this urge? (time, mood, app)") },
+                        placeholder = { Text("e.g., Late night scrolling in bed, boredom") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = plan.ifThenReplacement,
+                        onValueChange = { v -> plan = plan.copy(ifThenReplacement = v) },
+                        label = { Text("If-Then Replacement Plan") },
+                        placeholder = { Text("e.g., When triggered, put phone outside & read 2 pages") },
+                        singleLine = false,
+                        maxLines = 2,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ForgeActionPill(
+                        text = "Block Trigger Apps in Activity Rules →",
+                        accentColor = MaterialTheme.colorScheme.error,
+                        onClick = {
+                            com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
+                            makeInvisibleActivity = null
+                            onEditActivity(targetAct)
+                        }
+                    )
+                }
+            },
+            actions = {
+                ForgeButton(
+                    text = "Save Invisible Plan",
+                    onClick = {
+                        com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
+                        makeInvisibleActivity = null
+                    },
+                    accentColor = Indigo500,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         )

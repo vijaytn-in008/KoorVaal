@@ -1006,7 +1006,7 @@ private fun AnytimeActivityProgressChip(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun AnytimeTaskRow(
     item: AnytimeTaskItem,
@@ -1062,16 +1062,16 @@ private fun AnytimeTaskRow(
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Surface(
                             color = priorityColor.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = priority.shortLabel,
+                                text = priority.numberedLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = adaptiveAccentTextColor(priorityColor, isDark),
@@ -1087,6 +1087,47 @@ private fun AnytimeTaskRow(
                                     text = task.groupName,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else if (task.dueDate == null && !task.isRecurring) {
+                            Surface(
+                                color = Indigo500.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Inbox",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Indigo500,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (task.isRecurring) {
+                            Surface(
+                                color = Emerald500.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Recurring",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Emerald500,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        task.parsedLabels().take(2).forEach { tag ->
+                            Surface(
+                                color = Amber500.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "#$tag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Amber500,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )

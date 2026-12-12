@@ -474,7 +474,7 @@ private fun TaskCreationForm(
                 onClick = { onUpdate { it.copy(priority = pri) } },
                 label = {
                     Column {
-                        Text(pri.shortLabel, fontWeight = FontWeight.Bold)
+                        Text(pri.numberedLabel, fontWeight = FontWeight.Bold)
                         Text(
                             pri.meaning,
                             style = MaterialTheme.typography.labelSmall,
@@ -487,7 +487,7 @@ private fun TaskCreationForm(
     }
 
     Text("Group (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-    val presetGroups = listOf("Work", "Study", "Personal", "Health", "Errands")
+    val presetGroups = listOf("Inbox", "Work", "Study", "Personal", "Health", "Errands")
     val existingGroups = remember(allTasks) {
         allTasks.filter { !it.deleted && it.groupName.isNotBlank() }.map { it.groupName.trim() }
     }
@@ -510,7 +510,7 @@ private fun TaskCreationForm(
         OutlinedTextField(
             value = when {
                 useCustomGroupInput -> "+ Custom Group"
-                state.groupName.isBlank() -> "No Group (General)"
+                state.groupName.isBlank() -> "Inbox"
                 else -> state.groupName
             },
             onValueChange = {},
@@ -527,7 +527,7 @@ private fun TaskCreationForm(
             onDismissRequest = { groupMenuExpanded = false }
         ) {
             DropdownMenuItem(
-                text = { Text("No Group (General)") },
+                text = { Text("Inbox (Default)") },
                 onClick = {
                     useCustomGroupInput = false
                     groupMenuExpanded = false
@@ -540,7 +540,7 @@ private fun TaskCreationForm(
                     onClick = {
                         useCustomGroupInput = false
                         groupMenuExpanded = false
-                        onUpdate { it.copy(groupName = grp) }
+                        onUpdate { it.copy(groupName = if (grp.equals("Inbox", ignoreCase = true)) "" else grp) }
                     }
                 )
             }
@@ -562,11 +562,75 @@ private fun TaskCreationForm(
             value = state.groupName,
             onValueChange = { valStr -> onUpdate { it.copy(groupName = valStr) } },
             label = { Text("Custom Group Name") },
-            placeholder = { Text("e.g., Semester 4, Home Repairs, Sprint") },
+            placeholder = { Text("e.g., 1. Priority Exam, Home Repairs, Sprint") },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
+    }
+
+    Text("Labels / Tags (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val presetLabels = listOf("Focus", "Quick Win", "Calls", "Reading", "Admin", "Home", "Health")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        presetLabels.forEach { lbl ->
+            val selected = state.labels.any { it.equals(lbl, ignoreCase = true) }
+            FilterChip(
+                selected = selected,
+                onClick = {
+                    onUpdate { cur ->
+                        val next = if (selected) {
+                            cur.labels.filterNot { it.equals(lbl, ignoreCase = true) }
+                        } else {
+                            cur.labels + lbl
+                        }
+                        cur.copy(labels = next)
+                    }
+                },
+                label = { Text(lbl) }
+            )
+        }
+    }
+    OutlinedTextField(
+        value = state.labelDraft,
+        onValueChange = { valStr -> onUpdate { it.copy(labelDraft = valStr) } },
+        label = { Text("Custom Tag / Label") },
+        placeholder = { Text("e.g., urgent-call, deep-study (tap + to add)") },
+        trailingIcon = {
+            if (state.labelDraft.isNotBlank()) {
+                IconButton(
+                    onClick = {
+                        val trimmed = state.labelDraft.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onUpdate { cur ->
+                                val next = (cur.labels + trimmed).distinctBy { it.lowercase() }
+                                cur.copy(labels = next, labelDraft = "")
+                            }
+                        }
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add label")
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    )
+    if (state.labels.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            state.labels.forEach { tag ->
+                FilterChip(
+                    selected = true,
+                    onClick = {
+                        onUpdate { cur -> cur.copy(labels = cur.labels.filterNot { it == tag }) }
+                    },
+                    label = { Text("$tag ✕", maxLines = 1) }
+                )
+            }
+        }
     }
 
     OutlinedTextField(
@@ -591,34 +655,85 @@ private fun TaskCreationForm(
         modifier = Modifier.fillMaxWidth()
     )
 
-    Text("Due Date", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    Text("Schedule & Recurrence", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
     val todayKey = remember { ActivityProgressCalculator.dateKey(System.currentTimeMillis()) }
     val tomorrowKey = remember {
         val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 1) }
         ActivityProgressCalculator.dateKey(cal.timeInMillis)
     }
+    val isRecurringMode = state.recurringDays.isNotEmpty()
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(
-            selected = state.dueDate == null,
-            onClick = { onUpdate { it.copy(dueDate = null) } },
+            selected = state.dueDate == null && !state.isSomeday && !isRecurringMode,
+            onClick = { onUpdate { it.copy(dueDate = null, isSomeday = false, recurringDays = emptySet()) } },
             label = { Text("Inbox") }
         )
         FilterChip(
-            selected = state.dueDate == todayKey,
-            onClick = { onUpdate { it.copy(dueDate = todayKey) } },
+            selected = state.dueDate == todayKey && !state.isSomeday && !isRecurringMode,
+            onClick = { onUpdate { it.copy(dueDate = todayKey, isSomeday = false, recurringDays = emptySet()) } },
             label = { Text("Today") }
         )
         FilterChip(
-            selected = state.dueDate == tomorrowKey,
-            onClick = { onUpdate { it.copy(dueDate = tomorrowKey) } },
+            selected = state.dueDate == tomorrowKey && !state.isSomeday && !isRecurringMode,
+            onClick = { onUpdate { it.copy(dueDate = tomorrowKey, isSomeday = false, recurringDays = emptySet()) } },
             label = { Text("Tomorrow") }
         )
         FilterChip(
-            selected = state.dueDate != null && state.dueDate != todayKey && state.dueDate != tomorrowKey,
+            selected = isRecurringMode,
+            onClick = {
+                onUpdate { cur ->
+                    val nextDays = if (cur.recurringDays.isNotEmpty()) emptySet() else setOf(1, 2, 3, 4, 5)
+                    cur.copy(recurringDays = nextDays, isSomeday = false, dueDate = null)
+                }
+            },
+            label = { Text("Recurring") }
+        )
+        FilterChip(
+            selected = state.isSomeday,
+            onClick = { onUpdate { it.copy(isSomeday = !it.isSomeday, dueDate = null, recurringDays = emptySet()) } },
+            label = { Text("Someday") }
+        )
+        FilterChip(
+            selected = !state.isSomeday && !isRecurringMode && state.dueDate != null && state.dueDate != todayKey && state.dueDate != tomorrowKey,
             onClick = { showDatePicker = true },
             leadingIcon = { Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(14.dp)) },
             label = { Text(state.dueDate?.takeIf { it != todayKey && it != tomorrowKey } ?: "Pick date") }
         )
+    }
+    if (isRecurringMode) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+                selected = state.recurringDays == setOf(1, 2, 3, 4, 5, 6, 7),
+                onClick = { onUpdate { it.copy(recurringDays = setOf(1, 2, 3, 4, 5, 6, 7)) } },
+                label = { Text("Every day") }
+            )
+            FilterChip(
+                selected = state.recurringDays == setOf(1, 2, 3, 4, 5),
+                onClick = { onUpdate { it.copy(recurringDays = setOf(1, 2, 3, 4, 5)) } },
+                label = { Text("Weekdays") }
+            )
+            FilterChip(
+                selected = state.recurringDays == setOf(6, 7),
+                onClick = { onUpdate { it.copy(recurringDays = setOf(6, 7)) } },
+                label = { Text("Weekends") }
+            )
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (isoDay in 1..7) {
+                val sel = isoDay in state.recurringDays
+                FilterChip(
+                    selected = sel,
+                    onClick = {
+                        onUpdate { cur ->
+                            val next = if (sel) cur.recurringDays - isoDay else cur.recurringDays + isoDay
+                            cur.copy(recurringDays = next)
+                        }
+                    },
+                    label = { Text(CalendarViewModel.isoDayShortName(isoDay).take(1), fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 
     Card(

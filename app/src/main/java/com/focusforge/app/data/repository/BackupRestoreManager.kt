@@ -512,6 +512,9 @@ class BackupRestoreManager @Inject constructor(
                             put("groupName", t.groupName)
                             put("checkInCount", t.checkInCount)
                             put("lastLoggedAt", t.lastLoggedAt ?: JSONObject.NULL)
+                            put("recurringDaysCsv", t.recurringDaysCsv)
+                            put("isSomeday", t.isSomeday)
+                            put("labelsCsv", t.labelsCsv)
                             put("uuid", t.uuid)
                             put("deleted", t.deleted)
                         })
@@ -733,6 +736,9 @@ class BackupRestoreManager @Inject constructor(
                         groupName = o.optString("groupName", ""),
                         checkInCount = o.optInt("checkInCount", 0),
                         lastLoggedAt = if (o.isNull("lastLoggedAt")) null else o.optLong("lastLoggedAt"),
+                        recurringDaysCsv = o.optString("recurringDaysCsv", ""),
+                        isSomeday = o.optBoolean("isSomeday", false),
+                        labelsCsv = o.optString("labelsCsv", ""),
                         uuid = uuid.ifBlank { java.util.UUID.randomUUID().toString() },
                         deleted = o.optBoolean("deleted", false)
                     )

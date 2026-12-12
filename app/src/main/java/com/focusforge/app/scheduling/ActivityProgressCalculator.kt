@@ -6,6 +6,8 @@ import com.focusforge.app.data.local.entity.ActivityGoalType
 import com.focusforge.app.data.local.entity.ActivityLogEntity
 import com.focusforge.app.data.local.entity.ActivityLogSource
 import com.focusforge.app.data.local.entity.BlockAttendance
+import com.focusforge.app.data.local.entity.TaskEntity
+import com.focusforge.app.data.local.entity.TaskStatus
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -222,5 +224,35 @@ object ActivityProgressCalculator {
         } else {
             (1440 - asleepMinuteOfDay) + awakeMinuteOfDay
         }
+    }
+
+    fun isTaskDoneOnDate(
+        task: TaskEntity,
+        dateKey: String,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        if (task.status != TaskStatus.DONE.name) return false
+        if (!task.isRecurring) return true
+        return task.doneAt?.let { dateKey(it, timeZone) == dateKey } == true
+    }
+
+    fun doesRecurringTaskMatchDate(
+        task: TaskEntity,
+        dateKey: String,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Boolean {
+        val days = task.parsedRecurringDays()
+        if (days.isEmpty()) return false
+        val iso = DayTimelineAggregator.isoDayFromDateKey(dateKey, timeZone)
+        return iso in days
+    }
+
+    fun daysRemainingInWeek(
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Int {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val iso = OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
+        return (8 - iso).coerceIn(1, 7)
     }
 }

@@ -22,6 +22,11 @@ enum class TaskPriority(
     QUICK("Quick", "Urgent • Low Impact", 2),
     LATER("Later", "Low Priority", 3);
 
+    val numberedLabel: String
+        get() = "#${sortOrder + 1} $shortLabel"
+
+    fun nextPriority(): TaskPriority = entries[(ordinal + 1) % entries.size]
+
     companion object {
         fun fromStringOrDefault(raw: String?): TaskPriority {
             return entries.firstOrNull { it.name == raw } ?: PLAN
@@ -54,8 +59,20 @@ data class TaskEntity(
     val priority: String = TaskPriority.PLAN.name,
     val groupName: String = "",
     val checkInCount: Int = 0,
-    val lastLoggedAt: Long? = null
-)
+    val lastLoggedAt: Long? = null,
+    val recurringDaysCsv: String = "",
+    val isSomeday: Boolean = false,
+    val labelsCsv: String = ""
+) {
+    val isRecurring: Boolean
+        get() = recurringDaysCsv.isNotBlank()
+
+    fun parsedRecurringDays(): Set<Int> =
+        recurringDaysCsv.split(",").mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+
+    fun parsedLabels(): List<String> =
+        labelsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+}
 
 @Entity(tableName = "task_updates")
 data class TaskUpdateEntity(

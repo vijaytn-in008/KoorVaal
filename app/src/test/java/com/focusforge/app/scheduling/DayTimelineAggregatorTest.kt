@@ -535,4 +535,53 @@ class DayTimelineAggregatorTest {
         assertEquals("Completed Today", snap.anytimeTasks[1].task.title)
         assertTrue(snap.anytimeTasks[1].isDone)
     }
+
+    @Test
+    fun `recurring tasks match day of week, reset done state on next day, and someday tasks stay out of Today`() {
+        val saturdayKey = "2026-12-12" // Saturday -> ISO 6
+        val yesterdayMs = epochFor(2026, 12, 11, 18, 0) // Friday -> ISO 5
+        val nowMs = epochFor(2026, 12, 12, 10, 0)
+        val tasks = listOf(
+            TaskEntity(
+                id = 10L,
+                title = "Stretch Daily",
+                recurringDaysCsv = "5,6",
+                status = TaskStatus.DONE.name,
+                doneAt = yesterdayMs,
+                labelsCsv = "Health,Quick Win"
+            ),
+            TaskEntity(
+                id = 11L,
+                title = "Learn Rust",
+                isSomeday = true,
+                status = TaskStatus.OPEN.name
+            )
+        )
+        assertEquals(listOf("Health", "Quick Win"), tasks[0].parsedLabels())
+        assertFalse(ActivityProgressCalculator.isTaskDoneOnDate(tasks[0], saturdayKey, tz))
+        assertTrue(ActivityProgressCalculator.isTaskDoneOnDate(tasks[0], "2026-12-11", tz))
+
+        val snap = DayTimelineAggregator.build(
+            selectedDateKey = saturdayKey,
+            todayDateKey = saturdayKey,
+            nowMillis = nowMs,
+            allBlocks = emptyList(),
+            customCategories = emptyList(),
+            runsOnDate = emptyList(),
+            sleepLogsOnDate = emptyList(),
+            sessionsOnDate = emptyList(),
+            allTasks = tasks,
+            activeActivities = emptyList(),
+            allActivityLogs = emptyList(),
+            notesOnDate = emptyList(),
+            skipReasonsByBlockId = emptyMap(),
+            startedBlockIdsOnDate = emptySet(),
+            isWholeDaySkipped = false,
+            streakDays = 2,
+            timeZone = tz
+        )
+        assertEquals(1, snap.anytimeTasks.size)
+        assertEquals("Stretch Daily", snap.anytimeTasks.first().task.title)
+        assertFalse(snap.anytimeTasks.first().isDone)
+    }
 }

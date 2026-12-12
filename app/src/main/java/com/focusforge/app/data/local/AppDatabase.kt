@@ -48,7 +48,7 @@ import com.focusforge.app.data.local.entity.TimeBlockEntity
         ActivityLogEntity::class,
         ActivityGoalHistoryEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -424,6 +424,14 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderNotificationOnly` INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE `time_blocks` ADD COLUMN `completionReminderMessage` TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE `activity_logs` ADD COLUMN `count` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `recurringDaysCsv` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `isSomeday` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `tasks` ADD COLUMN `labelsCsv` TEXT NOT NULL DEFAULT ''")
             }
         }
     }

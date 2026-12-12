@@ -370,35 +370,42 @@ object DayTimelineAggregator {
                 .thenBy { it.id }
         )
 
-        // Anytime Lane: Today's Tasks (both Open and Completed on this date, unscheduled)
+        // Anytime Lane: Today's Tasks (both Open and Completed on this date, plus recurring tasks matching this day)
         val anytimeTasks = if (activeFilter == TimelineFilter.ALL || activeFilter == TimelineFilter.TASKS) {
             allTasks
                 .filter { task ->
                     if (task.deleted || task.scheduledBlockId != null) return@filter false
-                    val isDone = task.status == TaskStatus.DONE.name
+                    val isDone = ActivityProgressCalculator.isTaskDoneOnDate(task, selectedDateKey, timeZone)
                     val doneOnSelectedDate = task.doneAt?.let {
                         ActivityProgressCalculator.dateKey(it, timeZone) == selectedDateKey
                     } == true
+                    val matchesRecurring = task.isRecurring && selectedIso in task.parsedRecurringDays()
                     val belongsToDate = task.dueDate == selectedDateKey ||
                         task.scheduledDate == selectedDateKey ||
-                        doneOnSelectedDate
+                        doneOnSelectedDate ||
+                        matchesRecurring
                     if (isDone) {
                         belongsToDate
+                    } else if (task.isSomeday) {
+                        // Someday tasks only enter Day Timeline if explicitly dated for this day
+                        task.dueDate == selectedDateKey || task.scheduledDate == selectedDateKey
                     } else {
                         val activeStatus = task.status == TaskStatus.OPEN.name ||
                             task.status == TaskStatus.IN_PROGRESS.name ||
-                            task.status == TaskStatus.BLOCKED.name
+                            task.status == TaskStatus.BLOCKED.name ||
+                            task.isRecurring
                         if (!activeStatus) false
+                        else if (matchesRecurring) true
                         else if (isToday) task.dueDate == null || task.dueDate <= selectedDateKey || task.scheduledDate == selectedDateKey
                         else task.dueDate == selectedDateKey || task.scheduledDate == selectedDateKey
                     }
                 }
                 .map { task ->
-                    val isDone = task.status == TaskStatus.DONE.name
+                    val isDone = ActivityProgressCalculator.isTaskDoneOnDate(task, selectedDateKey, timeZone)
                     AnytimeTaskItem(
                         task = task,
-                        isOverdue = !isDone && task.dueDate != null && task.dueDate < todayDateKey,
-                        isInbox = task.dueDate == null,
+                        isOverdue = !isDone && !task.isRecurring && task.dueDate != null && task.dueDate < todayDateKey,
+                        isInbox = task.dueDate == null && !task.isRecurring && !task.isSomeday,
                         isDone = isDone
                     )
                 }
@@ -464,12 +471,13 @@ object DayTimelineAggregator {
                 ActivityProgressCalculator.dateKey(it, timeZone) == selectedDateKey
             } == true
             val dueOnSelectedDate = task.dueDate == selectedDateKey
+            val matchesRecurring = task.isRecurring && selectedIso in task.parsedRecurringDays()
             val attachedToTodayBlock = task.scheduledBlockId != null && workSegments.any { it.block.id == task.scheduledBlockId }
-            val openInboxOnToday = isToday && task.dueDate == null &&
+            val openInboxOnToday = isToday && !task.isSomeday && task.dueDate == null &&
                 (task.status == TaskStatus.OPEN.name || task.status == TaskStatus.IN_PROGRESS.name)
-            doneOnSelectedDate || dueOnSelectedDate || attachedToTodayBlock || openInboxOnToday
+            doneOnSelectedDate || dueOnSelectedDate || matchesRecurring || attachedToTodayBlock || openInboxOnToday
         }
-        val tasksDone = relevantTasks.count { it.status == TaskStatus.DONE.name }
+        val tasksDone = relevantTasks.count { ActivityProgressCalculator.isTaskDoneOnDate(it, selectedDateKey, timeZone) }
         val goalActivities = allActivityChips.filter { (it.goalValue ?: 0) > 0 }
 
         return DayTimelineSnapshot(

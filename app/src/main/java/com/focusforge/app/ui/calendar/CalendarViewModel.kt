@@ -80,6 +80,8 @@ data class ActivityProgressItem(
     val showNextGoalCard: Boolean,
     val yesterdayProgress: Int? = null,
     val yesterdayGoalMet: Boolean? = null,
+    val yesterdayResistedCount: Int = 0,
+    val yesterdayCleanCount: Int = 0,
     val resistedCount: Int = 0,
     val cleanDayCount: Int = 0,
     val totalSlips: Int = 0,
@@ -101,6 +103,10 @@ data class TaskDraftState(
     val location: String = "",
     val priority: com.focusforge.app.data.local.entity.TaskPriority = com.focusforge.app.data.local.entity.TaskPriority.PLAN,
     val groupName: String = "",
+    val recurringDays: Set<Int> = emptySet(),
+    val isSomeday: Boolean = false,
+    val labels: List<String> = emptyList(),
+    val labelDraft: String = "",
     val originalStatus: String = TaskStatus.OPEN.name,
     val originalCreatedAt: Long = 0L,
     val originalDoneAt: Long? = null,
@@ -306,15 +312,24 @@ class CalendarViewModel @Inject constructor(
                     val hist = histories.firstOrNull { it.activityId == activity.id }
                     val isDaily = activity.goalType == ActivityGoalType.TIMES_PER_DAY.name ||
                         activity.goalType == ActivityGoalType.MINUTES_PER_DAY.name
-                    val existedYesterday = activity.createdAt < todayStartMillis
-                    val yProg = if (isDaily && existedYesterday) {
-                        ActivityProgressCalculator.computeWeeklyProgress(activity, logs, yStart, yEnd)
-                    } else null
-                    val yMet = if (isDaily && existedYesterday && yProg != null) {
-                        val g = activity.goalValue ?: 0
-                        g > 0 && yProg >= g
-                    } else null
                     val isBadHabit = activity.goalType == ActivityGoalType.AVOID_ZERO.name
+                    val existedYesterday = activity.createdAt < todayStartMillis
+                    val yResisted = if (isBadHabit) ActivityProgressCalculator.computeResistedCount(activity, logs, yStart, yEnd) else 0
+                    val yClean = if (isBadHabit) ActivityProgressCalculator.computeCleanDayCount(activity, logs, yStart, yEnd) else 0
+                    val yProg = if ((isDaily || isBadHabit) && (existedYesterday || yResisted > 0 || yClean > 0)) {
+                        ActivityProgressCalculator.computeWeeklyProgress(activity, logs, yStart, yEnd)
+                    } else if (isBadHabit) {
+                        val slipsY = ActivityProgressCalculator.computeWeeklyProgress(activity, logs, yStart, yEnd)
+                        if (slipsY > 0) slipsY else null
+                    } else null
+                    val yMet = when {
+                        isBadHabit && yProg != null -> yProg == 0
+                        isDaily && existedYesterday && yProg != null -> {
+                            val g = activity.goalValue ?: 0
+                            g > 0 && yProg >= g
+                        }
+                        else -> null
+                    }
                     val todayKey = ActivityProgressCalculator.dateKey(now)
                     val todayProg = ActivityProgressCalculator.computeWeeklyProgress(activity, logs, todayKey, todayKey)
                     ActivityProgressItem(
@@ -325,6 +340,8 @@ class CalendarViewModel @Inject constructor(
                         showNextGoalCard = ActivityProgressCalculator.isNextGoalDue(activity, progress, hist),
                         yesterdayProgress = yProg,
                         yesterdayGoalMet = yMet,
+                        yesterdayResistedCount = yResisted,
+                        yesterdayCleanCount = yClean,
                         resistedCount = if (isBadHabit) {
                             ActivityProgressCalculator.computeResistedCount(activity, logs, pStart, pEnd)
                         } else 0,
@@ -933,6 +950,13 @@ class CalendarViewModel @Inject constructor(
                         location = t.location.trim(),
                         priority = t.priority.name,
                         groupName = t.groupName.trim(),
+                        recurringDaysCsv = occurrenceEngine.formatDays(t.recurringDays),
+                        isSomeday = t.isSomeday,
+                        labelsCsv = (t.labels + t.labelDraft.split(",").map { it.trim() })
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                            .joinToString(","),
                         status = if (idx == 0 && t.editingTaskId != 0L) t.originalStatus else TaskStatus.OPEN.name,
                         doneAt = if (idx == 0 && t.editingTaskId != 0L) t.originalDoneAt else null,
                         checkInCount = if (idx == 0 && t.editingTaskId != 0L) t.originalCheckInCount else 0,
@@ -964,7 +988,9 @@ class CalendarViewModel @Inject constructor(
     }
 
     fun onTickTask(task: TaskEntity) {
-        if (task.status == TaskStatus.DONE.name) {
+        val todayKey = ActivityProgressCalculator.dateKey(System.currentTimeMillis())
+        val isDoneNow = ActivityProgressCalculator.isTaskDoneOnDate(task, todayKey)
+        if (isDoneNow) {
             // Re-open task neutrally
             viewModelScope.launch {
                 taskDao.updateTask(
@@ -988,6 +1014,32 @@ class CalendarViewModel @Inject constructor(
                 )
                 _uiState.value = _uiState.value.copy(completingTask = task)
             }
+        }
+    }
+
+    fun advanceTaskPriority(task: TaskEntity) {
+        val next = com.focusforge.app.data.local.entity.TaskPriority.fromStringOrDefault(task.priority).nextPriority()
+        viewModelScope.launch {
+            taskDao.updateTask(
+                task.copy(
+                    priority = next.name,
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    fun renameTaskGroup(oldGroupName: String, newGroupName: String) {
+        val cleanOld = oldGroupName.trim()
+        val cleanNew = newGroupName.trim()
+        if (cleanOld.isEmpty() || cleanNew.isEmpty() || cleanOld.equals(cleanNew, ignoreCase = true)) return
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            _uiState.value.allTasks
+                .filter { !it.deleted && it.groupName.trim().equals(cleanOld, ignoreCase = true) }
+                .forEach { t ->
+                    taskDao.updateTask(t.copy(groupName = cleanNew, updatedAt = now))
+                }
         }
     }
 
@@ -1616,6 +1668,9 @@ class CalendarViewModel @Inject constructor(
                 location = task.location,
                 priority = prio,
                 groupName = task.groupName,
+                recurringDays = task.parsedRecurringDays(),
+                isSomeday = task.isSomeday,
+                labels = task.parsedLabels(),
                 originalStatus = task.status,
                 originalCreatedAt = task.createdAt,
                 originalDoneAt = task.doneAt,

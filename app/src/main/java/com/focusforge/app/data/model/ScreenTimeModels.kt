@@ -72,7 +72,7 @@ data class DayScreenTimeEntry(
 
 data class ScreenTimeOverview(
     val todaySummary: DailyScreenTimeSummary,
-    val lastFiveDays: List<DayScreenTimeEntry>,
+    val lastSevenDays: List<DayScreenTimeEntry>,
     val maxDayEntry: DayScreenTimeEntry?,
     val overallMaxApp: AppUsageStat?
 )

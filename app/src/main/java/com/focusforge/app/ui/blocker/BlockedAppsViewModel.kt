@@ -12,6 +12,7 @@ import com.focusforge.app.data.model.AppCategoryTag
 import com.focusforge.app.data.model.BlockingProfile
 import com.focusforge.app.data.model.DailyScreenTimeSummary
 import com.focusforge.app.data.model.ScreenTimeOverview
+import com.focusforge.app.data.repository.AppTimeLimitStorage
 import com.focusforge.app.data.repository.ScreenTimeRepository
 import com.focusforge.app.data.repository.BlockedAppRepository
 import com.focusforge.app.data.repository.PolicyStore
@@ -64,10 +65,11 @@ data class BlockerUiState(
     val screenTimeSummary: DailyScreenTimeSummary = DailyScreenTimeSummary(0L, 0L, emptyList(), emptyList(), null),
     val screenTimeOverview: ScreenTimeOverview = ScreenTimeOverview(
         todaySummary = DailyScreenTimeSummary(0L, 0L, emptyList(), emptyList(), null),
-        lastFiveDays = emptyList(),
+        lastSevenDays = emptyList(),
         maxDayEntry = null,
         overallMaxApp = null
     ),
+    val dailyLimits: Map<String, Int> = emptyMap(),
     val isLoadingScreenTime: Boolean = false
 ) {
     val needsPermissions: Boolean
@@ -99,6 +101,24 @@ class BlockedAppsViewModel @Inject constructor(
         observeBlockerServiceState()
         observePolicy()
         observeWeakeningGate()
+        observeAppDailyLimits()
+    }
+
+    private fun observeAppDailyLimits() {
+        viewModelScope.launch {
+            AppTimeLimitStorage.limitsFlow(context).collect { limits ->
+                _uiState.value = _uiState.value.copy(dailyLimits = limits)
+            }
+        }
+    }
+
+    fun setAppDailyLimit(packageName: String, limitMinutes: Int?) {
+        AppTimeLimitStorage.setLimit(context, packageName, limitMinutes)
+        if (limitMinutes != null && limitMinutes > 0) {
+            try {
+                AppBlockerService.start(context)
+            } catch (_: Exception) {}
+        }
     }
 
     private fun observeWeakeningGate() {
@@ -430,12 +450,12 @@ class BlockedAppsViewModel @Inject constructor(
 
     private suspend fun applyProfileSwitch(profile: BlockingProfile) {
         profileScheduler.switchProfile(profile)
-        if (profile == BlockingProfile.OFF) {
+        if (profile == BlockingProfile.OFF && !AppTimeLimitStorage.hasAnyLimit(context)) {
             AppBlockerService.stop(context)
             saveBlockerPref(false)
         } else {
             AppBlockerService.start(context)
-            saveBlockerPref(true)
+            saveBlockerPref(profile != BlockingProfile.OFF)
         }
     }
 

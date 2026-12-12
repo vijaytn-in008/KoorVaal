@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -318,83 +319,55 @@ fun ProtectionScreen(
                             )
                         }
                         ForgeActionPill(
-                            text = "Settings",
+                            text = "DNS Settings",
                             accentColor = MaterialTheme.colorScheme.error,
-                            onClick = {
-                                try {
-                                    context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
-                                } catch (_: Exception) {}
-                            }
+                            onClick = { openPrivateDnsSettings(context) }
                         )
                     }
                 }
             }
 
+            // Dedicated Private DNS Mobile Setup Card (always visible & step-by-step)
+            PrivateDnsMobileSetupCard(
+                isPrivateDnsActive = uiState.isPrivateDnsStrict,
+                onCopyDns = {
+                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText(
+                            "CleanBrowsing Adult Filter DNS",
+                            "adult-filter-dns.cleanbrowsing.org"
+                        )
+                    )
+                    android.widget.Toast.makeText(
+                        context,
+                        "Copied adult-filter-dns.cleanbrowsing.org",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onOpenDnsSettings = { openPrivateDnsSettings(context) }
+            )
+
             // Third-party VPN coexistence notice (Android allows only 1 active VPN at a time)
-            if (uiState.hasOtherActiveVpn || !uiState.isVpnRunning) {
+            if (uiState.hasOtherActiveVpn) {
                 ForgeCard(
                     cornerRadius = 16.dp,
-                    borderColor = if (uiState.hasOtherActiveVpn) {
-                        MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    }
+                    borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (uiState.hasOtherActiveVpn) {
-                                "Another VPN is currently active"
-                            } else {
-                                "Already using another VPN?"
-                            },
+                            text = "Another VPN is currently active",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = if (uiState.hasOtherActiveVpn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.error
                         )
                         Text(
-                            text = "Android allows only one VPN app at a time. You have two options:\n" +
-                                "• Keep your VPN + use KoorVaal App Shield, Timer & Time-Blocks normally.\n" +
-                                "• For system-wide adult blocking alongside or without VPN, set Android Private DNS to adult-filter-dns.cleanbrowsing.org.",
+                            text = "Android allows only one VPN app at a time. Keep your VPN running and use Android Private DNS above together with KoorVaal App Shield & Time-Blocks.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-                        androidx.compose.foundation.layout.FlowRow(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                    clipboard?.setPrimaryClip(
-                                        android.content.ClipData.newPlainText(
-                                            "CleanBrowsing DNS",
-                                            "adult-filter-dns.cleanbrowsing.org"
-                                        )
-                                    )
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "Copied: adult-filter-dns.cleanbrowsing.org",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            ) {
-                                Text("Copy DNS Host", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    try {
-                                        context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
-                                    } catch (_: Exception) {}
-                                }
-                            ) {
-                                Text("Private DNS Settings", maxLines = 1)
-                            }
-                        }
                     }
                 }
             }
@@ -609,6 +582,136 @@ private fun TierToggleRow(
             } else {
                 Switch(checked = checked, onCheckedChange = { onToggle() })
             }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PrivateDnsMobileSetupCard(
+    isPrivateDnsActive: Boolean,
+    onCopyDns: () -> Unit,
+    onOpenDnsSettings: () -> Unit
+) {
+    ForgeCard(
+        cornerRadius = 18.dp,
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Public,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Mobile Private DNS Setup",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                ForgeStatusPill(
+                    label = if (isPrivateDnsActive) "ACTIVE" else "MOBILE ONLY",
+                    active = isPrivateDnsActive
+                )
+            }
+
+            // Mobile-only scope callout
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Important: Android Private DNS works ONLY on this mobile phone (on both mobile data & Wi-Fi). It does not filter other devices on your Wi-Fi network.",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+
+            // Copyable DNS Hostname Box
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SelectionContainer(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "adult-filter-dns.cleanbrowsing.org",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    ForgeActionPill(
+                        text = "Copy Host",
+                        onClick = onCopyDns
+                    )
+                }
+            }
+
+            Text(
+                text = "Quick setup steps:\n" +
+                    "1. Tap Copy Host above to copy the Private DNS address.\n" +
+                    "2. Tap Open DNS Settings below, then select Private DNS.\n" +
+                    "3. Choose Private DNS provider hostname, paste it, and tap Save.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(onClick = onCopyDns) {
+                    Text("1. Copy Hostname")
+                }
+                OutlinedButton(onClick = onOpenDnsSettings) {
+                    Text("2. Open DNS Settings")
+                }
+            }
+        }
+    }
+}
+
+private fun openPrivateDnsSettings(context: android.content.Context) {
+    val candidates = listOf(
+        Intent("android.settings.PRIVATE_DNS_SETTINGS"),
+        Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        Intent(Settings.ACTION_SETTINGS)
+    )
+    for (intent in candidates) {
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return
+        } catch (_: Exception) {
+            // Try next fallback action
         }
     }
 }

@@ -21,8 +21,10 @@ import com.focusforge.app.FocusForgeApp
 import com.focusforge.app.MainActivity
 import com.focusforge.app.R
 import com.focusforge.app.data.model.PolicySnapshot
+import com.focusforge.app.data.repository.AppTimeLimitStorage
 import com.focusforge.app.data.repository.BlockedAppRepository
 import com.focusforge.app.data.repository.PolicyStore
+import com.focusforge.app.data.repository.ScreenTimeRepository
 import com.focusforge.app.enforcement.PollingGate
 import com.focusforge.app.enforcement.WatcherGateLogic
 import dagger.hilt.android.AndroidEntryPoint
@@ -49,6 +51,12 @@ class AppBlockerService : Service() {
 
     @Inject
     lateinit var policyStore: PolicyStore
+
+    @Inject
+    lateinit var screenTimeRepository: ScreenTimeRepository
+
+    private var currentAppLimits: Map<String, Int> = emptyMap()
+    private val usageCheckCacheMs = mutableMapOf<String, Pair<Long, Long>>() // pkg -> (checkedAtMs, usedMs)
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private val handler = Handler(Looper.getMainLooper())
@@ -90,6 +98,14 @@ class AppBlockerService : Service() {
                 evaluatePollingState()
             }
         }
+
+        serviceScope.launch {
+            AppTimeLimitStorage.limitsFlow(applicationContext).collect { limits ->
+                currentAppLimits = limits
+                usageCheckCacheMs.clear()
+                evaluatePollingState()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,7 +124,8 @@ class AppBlockerService : Service() {
     private fun evaluatePollingState() {
         val shouldPoll = WatcherGateLogic.shouldPoll(
             isScreenInteractive = pollingGate.isScreenInteractive(),
-            snapshot = currentPolicy
+            snapshot = currentPolicy,
+            hasAppTimeLimits = currentAppLimits.isNotEmpty() || AppTimeLimitStorage.hasAnyLimit(applicationContext)
         )
 
         if (shouldPoll && !isPolling) {
@@ -153,6 +170,33 @@ class AppBlockerService : Service() {
 
         if (isPrivateBlocked || isRegularBlocked) {
             launchBlockedAppOverlay(foregroundPackage, isPrivateRule = isPrivateBlocked)
+            return
+        }
+
+        // 3. Check per-app daily screen-time budget
+        val dailyLimitMinutes = currentAppLimits[foregroundPackage]
+            ?: AppTimeLimitStorage.getLimitMinutes(applicationContext, foregroundPackage)
+        if (dailyLimitMinutes != null && dailyLimitMinutes > 0) {
+            val now = System.currentTimeMillis()
+            val cached = usageCheckCacheMs[foregroundPackage]
+            val usedMillis = if (cached != null && (now - cached.first) < 8_000L) {
+                cached.second + (now - cached.first)
+            } else {
+                val measured = try {
+                    screenTimeRepository.getTodayPackageUsageMillis(foregroundPackage)
+                } catch (_: Exception) {
+                    0L
+                }
+                usageCheckCacheMs[foregroundPackage] = now to measured
+                measured
+            }
+            if (usedMillis >= dailyLimitMinutes * 60_000L) {
+                launchBlockedAppOverlay(
+                    blockedPackage = foregroundPackage,
+                    isPrivateRule = false,
+                    dailyLimitMinutes = dailyLimitMinutes
+                )
+            }
         }
     }
 
@@ -210,7 +254,11 @@ class AppBlockerService : Service() {
     private var lastInterceptedPackage: String? = null
     private var lastInterceptedTime: Long = 0L
 
-    private fun launchBlockedAppOverlay(blockedPackage: String, isPrivateRule: Boolean) {
+    private fun launchBlockedAppOverlay(
+        blockedPackage: String,
+        isPrivateRule: Boolean,
+        dailyLimitMinutes: Int = 0
+    ) {
         val now = System.currentTimeMillis()
         // Never log private app package names or labels to Room or logs
         if (!isPrivateRule && (blockedPackage != lastInterceptedPackage || (now - lastInterceptedTime) > 3000L)) {
@@ -237,6 +285,9 @@ class AppBlockerService : Service() {
                 putExtra(BlockedAppActivity.EXTRA_BLOCKED_PACKAGE, blockedPackage)
             }
             putExtra(BlockedAppActivity.EXTRA_IS_PRIVATE_RULE, isPrivateRule)
+            if (dailyLimitMinutes > 0) {
+                putExtra(BlockedAppActivity.EXTRA_DAILY_LIMIT_MINUTES, dailyLimitMinutes)
+            }
         }
         startActivity(intent)
     }

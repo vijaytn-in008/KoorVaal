@@ -589,7 +589,9 @@ class PolicyBridge @Inject constructor(
         policyStore.setTierEnabled(PolicyTier.ADULT_EXTENDED, policy.dnsAdultExtended)
 
         try {
-            if (policy.shieldProfile == BlockingProfile.OFF) {
+            if (policy.shieldProfile == BlockingProfile.OFF &&
+                !com.focusforge.app.data.repository.AppTimeLimitStorage.hasAnyLimit(context)
+            ) {
                 AppBlockerService.stop(context)
             } else {
                 AppBlockerService.start(context)
@@ -634,7 +636,9 @@ class PolicyBridge @Inject constructor(
         policyStore.setTierEnabled(PolicyTier.ADULT_EXTENDED, adultExtended)
 
         try {
-            if (profile == BlockingProfile.OFF) {
+            if (profile == BlockingProfile.OFF &&
+                !com.focusforge.app.data.repository.AppTimeLimitStorage.hasAnyLimit(context)
+            ) {
                 AppBlockerService.stop(context)
             } else {
                 AppBlockerService.start(context)

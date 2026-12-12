@@ -35,9 +35,8 @@ import kotlin.math.min
 interface ScreenTimeRepository {
     suspend fun getTodayScreenTimeSummary(): DailyScreenTimeSummary
     suspend fun getScreenTimeOverview(): ScreenTimeOverview
+    fun getTodayPackageUsageMillis(packageName: String): Long
 }
-
-private data class TimeInterval(val start: Long, val end: Long)
 
 @Singleton
 class ScreenTimeRepositoryImpl @Inject constructor(
@@ -72,7 +71,7 @@ class ScreenTimeRepositoryImpl @Inject constructor(
         val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext ScreenTimeOverview(
                 todaySummary = DailyScreenTimeSummary(0L, 0L, emptyList(), emptyList(), null),
-                lastFiveDays = emptyList(),
+                lastSevenDays = emptyList(),
                 maxDayEntry = null,
                 overallMaxApp = null
             )
@@ -82,8 +81,8 @@ class ScreenTimeRepositoryImpl @Inject constructor(
         val dateFmt = SimpleDateFormat("MMM d", Locale.getDefault())
         val entries = mutableListOf<DayScreenTimeEntry>()
 
-        // Build last 5 days ordered oldest -> today (offset 4 down to 0)
-        for (daysAgo in 4 downTo 0) {
+        // Build last 7 days ordered oldest -> today (offset 6 down to 0)
+        for (daysAgo in 6 downTo 0) {
             val cal = Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_YEAR, -daysAgo)
                 set(Calendar.HOUR_OF_DAY, 0)
@@ -116,25 +115,41 @@ class ScreenTimeRepositoryImpl @Inject constructor(
         val todaySummary = entries.last().summary
         val maxDayEntry = entries.maxByOrNull { it.summary.totalScreenTimeMillis }
 
-        // Overall max app across the past 30 days (with fallback to 5-day aggregate)
-        val overallMaxApp = findOverallMaxApp(usageStatsManager, now, entries)
+        // Overall max app across the past 7 days (with fallback to 7-day UsageStats aggregate)
+        val overallMaxApp = findOverallMaxApp(entries, usageStatsManager, now)
 
         ScreenTimeOverview(
             todaySummary = todaySummary,
-            lastFiveDays = entries,
+            lastSevenDays = entries,
             maxDayEntry = maxDayEntry,
             overallMaxApp = overallMaxApp
         )
     }
 
     private fun findOverallMaxApp(
+        sevenDayEntries: List<DayScreenTimeEntry>,
         usageStatsManager: UsageStatsManager,
-        now: Long,
-        fiveDayEntries: List<DayScreenTimeEntry>
+        now: Long
     ): AppUsageStat? {
-        val thirtyDaysAgo = now - 30L * 24L * 60L * 60L * 1000L
+        val sevenDayMax = sevenDayEntries
+            .flatMap { it.summary.appUsageList }
+            .groupBy { it.packageName }
+            .values
+            .map { list ->
+                val first = list.first()
+                first.copy(
+                    totalTimeForegroundMillis = list.sumOf { it.totalTimeForegroundMillis },
+                    sessionCount = list.sumOf { it.sessionCount }
+                )
+            }
+            .maxByOrNull { it.totalTimeForegroundMillis }
+        if (sevenDayMax != null && sevenDayMax.totalTimeForegroundMillis >= 15_000L) {
+            return sevenDayMax
+        }
+
+        val sevenDaysAgo = now - 7L * 24L * 60L * 60L * 1000L
         val stats = try {
-            usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_MONTHLY, thirtyDaysAgo, now)
+            usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, sevenDaysAgo, now)
         } catch (_: Exception) {
             null
         }
@@ -149,38 +164,80 @@ class ScreenTimeRepositoryImpl @Inject constructor(
             }
         }
 
-        val topEntry = aggregated.maxByOrNull { it.value }
-        if (topEntry != null && topEntry.value >= 30_000L) {
-            val appInfo = try {
-                pm.getApplicationInfo(topEntry.key, 0)
-            } catch (_: Exception) {
-                null
-            }
-            val appName = if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else topEntry.key
-            val iconDrawable = try {
-                appInfo?.loadIcon(pm)
-            } catch (_: Exception) {
-                null
-            }
-            return AppUsageStat(
-                packageName = topEntry.key,
-                appName = appName,
-                iconDrawable = iconDrawable,
-                totalTimeForegroundMillis = topEntry.value,
-                categoryMedium = resolveAppCategory(topEntry.key, appInfo)
-            )
+        val topEntry = aggregated.maxByOrNull { it.value } ?: return null
+        if (topEntry.value < 15_000L) return null
+        val appInfo = try {
+            pm.getApplicationInfo(topEntry.key, 0)
+        } catch (_: Exception) {
+            null
         }
+        val appName = if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else topEntry.key
+        val iconDrawable = try {
+            appInfo?.loadIcon(pm)
+        } catch (_: Exception) {
+            null
+        }
+        return AppUsageStat(
+            packageName = topEntry.key,
+            appName = appName,
+            iconDrawable = iconDrawable,
+            totalTimeForegroundMillis = topEntry.value,
+            categoryMedium = resolveAppCategory(topEntry.key, appInfo)
+        )
+    }
 
-        // Fallback to highest app in the 5-day window
-        return fiveDayEntries
-            .flatMap { it.summary.appUsageList }
-            .groupBy { it.packageName }
-            .values
-            .map { list ->
-                val first = list.first()
-                first.copy(totalTimeForegroundMillis = list.sumOf { it.totalTimeForegroundMillis })
-            }
-            .maxByOrNull { it.totalTimeForegroundMillis }
+    /**
+     * Queries today's accurate foreground usage millis for [packageName] (from 00:00 today until now).
+     * Uses the same event reconstruction logic as [getScreenTimeOverview] so limits match charts.
+     */
+    override fun getTodayPackageUsageMillis(packageName: String): Long {
+        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return 0L
+        val now = System.currentTimeMillis()
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val dayStart = cal.timeInMillis
+        val rawEvents = collectRawUsageEvents(usageStatsManager, dayStart, now)
+        return ScreenTimeCalculator.computePackageUsageMillis(
+            events = rawEvents,
+            packageName = packageName,
+            windowStart = dayStart,
+            windowEnd = now
+        )
+    }
+
+    private fun collectRawUsageEvents(
+        usageStatsManager: UsageStatsManager,
+        windowStart: Long,
+        windowEnd: Long
+    ): List<ScreenTimeCalculator.RawUsageEvent> {
+        // Look back 2 hours before windowStart so apps open across midnight & screen state are initialized
+        val queryStart = (windowStart - 2L * 3600_000L).coerceAtLeast(0L)
+        val events = try {
+            usageStatsManager.queryEvents(queryStart, windowEnd)
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val event = UsageEvents.Event()
+        val rawList = mutableListOf<ScreenTimeCalculator.RawUsageEvent>()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
+            val mappedType = when (event.eventType) {
+                UsageEvents.Event.SCREEN_INTERACTIVE -> ScreenTimeCalculator.RawEventType.SCREEN_INTERACTIVE
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> ScreenTimeCalculator.RawEventType.SCREEN_NON_INTERACTIVE
+                UsageEvents.Event.ACTIVITY_RESUMED -> ScreenTimeCalculator.RawEventType.ACTIVITY_RESUMED
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.ACTIVITY_STOPPED -> ScreenTimeCalculator.RawEventType.ACTIVITY_PAUSED_OR_STOPPED
+                else -> null
+            } ?: continue
+            rawList.add(ScreenTimeCalculator.RawUsageEvent(event.timeStamp, pkg, mappedType))
+        }
+        return rawList
     }
 
     private suspend fun computeSummaryForWindow(
@@ -188,89 +245,30 @@ class ScreenTimeRepositoryImpl @Inject constructor(
         startTime: Long,
         endTime: Long
     ): DailyScreenTimeSummary {
-        // 1. Query raw usage events for the window to accurately reconstruct wall-clock time
-        val events = usageStatsManager.queryEvents(startTime, endTime)
-        val event = UsageEvents.Event()
-
-        val screenIntervals = mutableListOf<TimeInterval>()
-        var screenOn = false
-        var lastScreenOnTs = startTime
-
-        val appIntervalsMap = mutableMapOf<String, MutableList<TimeInterval>>()
-        val resumedAtMap = mutableMapOf<String, Long>()
-
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val ts = event.timeStamp
-            val pkg = event.packageName ?: continue
-
-            when (event.eventType) {
-                UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                    if (!screenOn) {
-                        screenOn = true
-                        lastScreenOnTs = ts
-                    }
-                }
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                    if (screenOn) {
-                        screenIntervals.add(TimeInterval(lastScreenOnTs, ts))
-                        screenOn = false
-                    }
-                }
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    resumedAtMap[pkg] = ts
-                }
-                UsageEvents.Event.ACTIVITY_PAUSED,
-                UsageEvents.Event.ACTIVITY_STOPPED -> {
-                    val startTs = resumedAtMap.remove(pkg)
-                    if (startTs != null && ts > startTs) {
-                        appIntervalsMap.getOrPut(pkg) { mutableListOf() }.add(TimeInterval(startTs, ts))
-                    }
-                }
-            }
-        }
-
-        // Close ongoing screen interval if currently on
-        if (screenOn) {
-            screenIntervals.add(TimeInterval(lastScreenOnTs, endTime))
-        }
-
-        // Close any currently resumed apps
-        for ((pkg, startTs) in resumedAtMap) {
-            if (endTime > startTs) {
-                appIntervalsMap.getOrPut(pkg) { mutableListOf() }.add(TimeInterval(startTs, endTime))
-            }
-        }
+        val rawEvents = collectRawUsageEvents(usageStatsManager, startTime, endTime)
+        val computed = ScreenTimeCalculator.computeWindow(
+            events = rawEvents,
+            windowStart = startTime,
+            windowEnd = endTime,
+            isExcludedPackage = { isCoreSystemPackage(it) },
+            minDisplayMillis = 15_000L,
+            sessionCoalesceGapMs = 15_000L
+        )
 
         val pm = context.packageManager
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val timeFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
         val appUsageList = mutableListOf<AppUsageStat>()
         var sumOfAllAppMillis = 0L
 
-        // Collect all non-system app intervals to calculate the union wall-clock time
-        val allValidAppIntervals = mutableListOf<TimeInterval>()
-
-        for ((pkgName, rawIntervals) in appIntervalsMap) {
-            // Exclude core system packages (include FocusForge's own screen time as requested)
-            if (isCoreSystemPackage(pkgName)) continue
-
+        for ((pkgName, stat) in computed.appStatsByPackage) {
             val appInfo = try {
                 pm.getApplicationInfo(pkgName, 0)
             } catch (_: Exception) {
                 null
             }
-
-            val isSystemApp = (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
-            if (isSystemApp && isCoreSystemPackage(pkgName)) continue
-
-            // Merge overlapping intervals for this single app
-            val mergedAppIntervals = mergeIntervals(rawIntervals)
-            val appForegroundMillis = mergedAppIntervals.sumOf { it.end - it.start }
-
-            // Filter out momentary transitions (< 30 seconds)
-            if (appForegroundMillis < 30_000L) continue
-
+            val appForegroundMillis = stat.activeForegroundMillis
             sumOfAllAppMillis += appForegroundMillis
-            allValidAppIntervals.addAll(mergedAppIntervals)
 
             val appName = if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else pkgName
             val iconDrawable = try {
@@ -279,10 +277,7 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                 null
             }
             val category = resolveAppCategory(pkgName, appInfo)
-            val is24Hour = DateFormat.is24HourFormat(context)
-            val timeFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h:mm a", Locale.getDefault())
-            val usageWindows = mergedAppIntervals
-                .filter { (it.end - it.start) >= 15_000L }
+            val usageWindows = stat.sessionWindows
                 .sortedByDescending { it.start }
                 .take(12)
                 .map { interval ->
@@ -296,33 +291,46 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                     iconDrawable = iconDrawable,
                     totalTimeForegroundMillis = appForegroundMillis,
                     categoryMedium = category,
-                    sessionCount = mergedAppIntervals.size,
+                    sessionCount = stat.sessionCount,
                     usageWindows = usageWindows
                 )
             )
         }
 
-        // 2. Intersect all app intervals with SCREEN_INTERACTIVE intervals
-        // Ensures only moments when the screen was active AND an app was in use count
-        val interactiveAppIntervals = mutableListOf<TimeInterval>()
-        if (screenIntervals.isNotEmpty()) {
-            for (appInt in allValidAppIntervals) {
-                for (screenInt in screenIntervals) {
-                    val overlapStart = max(appInt.start, screenInt.start)
-                    val overlapEnd = min(appInt.end, screenInt.end)
-                    if (overlapEnd > overlapStart) {
-                        interactiveAppIntervals.add(TimeInterval(overlapStart, overlapEnd))
+        // Fallback to aggregated UsageStats when OEM cleared raw UsageEvents prematurely for older days
+        if (appUsageList.isEmpty()) {
+            try {
+                val stats = usageStatsManager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, startTime, endTime)
+                stats?.forEach { st ->
+                    val pkg = st.packageName ?: return@forEach
+                    if (isCoreSystemPackage(pkg)) return@forEach
+                    val fg = st.totalTimeInForeground
+                    if (fg >= 15_000L) {
+                        val appInfo = try { pm.getApplicationInfo(pkg, 0) } catch (_: Exception) { null }
+                        val appName = if (appInfo != null) pm.getApplicationLabel(appInfo).toString() else pkg
+                        val iconDrawable = try { appInfo?.loadIcon(pm) } catch (_: Exception) { null }
+                        sumOfAllAppMillis += fg
+                        appUsageList.add(
+                            AppUsageStat(
+                                packageName = pkg,
+                                appName = appName,
+                                iconDrawable = iconDrawable,
+                                totalTimeForegroundMillis = fg,
+                                categoryMedium = resolveAppCategory(pkg, appInfo),
+                                sessionCount = 1,
+                                usageWindows = emptyList()
+                            )
+                        )
                     }
                 }
-            }
-        } else {
-            // Fallback if SCREEN_INTERACTIVE events were not present in the log window
-            interactiveAppIntervals.addAll(allValidAppIntervals)
+            } catch (_: Exception) {}
         }
 
-        // 3. Union merge: each moment in time is counted only once!
-        val mergedDeviceIntervals = mergeIntervals(interactiveAppIntervals)
-        val trueDeviceWallClockMillis = mergedDeviceIntervals.sumOf { it.end - it.start }
+        val trueDeviceWallClockMillis = if (computed.totalDeviceWallClockMillis > 0L) {
+            computed.totalDeviceWallClockMillis
+        } else {
+            sumOfAllAppMillis
+        }
 
         // Sort descending by foreground time
         appUsageList.sortByDescending { it.totalTimeForegroundMillis }
@@ -451,25 +459,6 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                 attemptCount = attempts
             )
         }.sortedByDescending { it.blockedMillis }
-    }
-
-    private fun mergeIntervals(intervals: List<TimeInterval>): List<TimeInterval> {
-        if (intervals.isEmpty()) return emptyList()
-        val sorted = intervals.sortedBy { it.start }
-        val merged = mutableListOf<TimeInterval>()
-        var current = sorted[0]
-
-        for (i in 1 until sorted.size) {
-            val next = sorted[i]
-            if (next.start <= current.end) {
-                current = TimeInterval(current.start, max(current.end, next.end))
-            } else {
-                merged.add(current)
-                current = next
-            }
-        }
-        merged.add(current)
-        return merged
     }
 
     private fun resolveAppCategory(packageName: String, appInfo: ApplicationInfo?): AppCategoryMedium {

@@ -15,15 +15,16 @@ import com.focusforge.app.data.model.PolicySnapshot
  */
 object WatcherGateLogic {
     /**
-     * Polls ONLY while (screen on) AND (a profile with app blocking is active)
-     * AND (blocked app set non-empty) AND (protection not paused).
+     * Polls ONLY while (screen on) AND ((a profile with app blocking is active and non-empty
+     * and not paused) OR per-app daily screen-time limits are configured).
      */
     fun shouldPoll(
         isScreenInteractive: Boolean,
         snapshot: PolicySnapshot,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        hasAppTimeLimits: Boolean = false
     ): Boolean {
-        return isScreenInteractive && snapshot.isAppBlockingEffective(nowMillis)
+        return isScreenInteractive && (snapshot.isAppBlockingEffective(nowMillis) || hasAppTimeLimits)
     }
 }
 

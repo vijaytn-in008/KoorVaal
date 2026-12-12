@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,11 +31,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QueryStats
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -43,6 +47,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +67,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,6 +84,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
@@ -84,6 +92,7 @@ import androidx.compose.runtime.DisposableEffect
 import com.focusforge.app.data.model.ScreenTimeOverview
 import com.focusforge.app.ui.theme.Amber500
 import com.focusforge.app.ui.theme.Emerald500
+import com.focusforge.app.ui.theme.Indigo500
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -140,6 +149,19 @@ fun BlockedAppsScreen(
             pending = pendingWeakening,
             onConfirm = { viewModel.confirmPendingWeakening() },
             onCancel = { viewModel.cancelPendingWeakening() }
+        )
+    }
+
+    var editingLimitTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    editingLimitTarget?.let { (pkgName, appLabel) ->
+        AppDailyLimitDialog(
+            appName = appLabel,
+            currentLimitMinutes = uiState.dailyLimits[pkgName],
+            onSaveLimit = { mins ->
+                viewModel.setAppDailyLimit(pkgName, mins)
+                editingLimitTarget = null
+            },
+            onDismiss = { editingLimitTarget = null }
         )
     }
 
@@ -338,6 +360,8 @@ fun BlockedAppsScreen(
                             ) { app ->
                                 AppItemRow(
                                     app = app,
+                                    dailyLimitMinutes = uiState.dailyLimits[app.packageName],
+                                    onSetLimit = { editingLimitTarget = app.packageName to app.appName },
                                     onToggle = { viewModel.toggleAppBlocked(app) }
                                 )
                             }
@@ -347,7 +371,9 @@ fun BlockedAppsScreen(
                 1 -> {
                     ScreenTimeTrendsView(
                         overview = uiState.screenTimeOverview,
+                        dailyLimits = uiState.dailyLimits,
                         isLoading = uiState.isLoadingScreenTime,
+                        onSetLimit = { pkg, name -> editingLimitTarget = pkg to name },
                         onRefresh = { viewModel.loadScreenTime() }
                     )
                 }
@@ -524,6 +550,8 @@ fun BlockerMasterHeader(
 @Composable
 fun AppItemRow(
     app: SelectableApp,
+    dailyLimitMinutes: Int? = null,
+    onSetLimit: () -> Unit = {},
     onToggle: () -> Unit
 ) {
     ForgeCard(
@@ -614,17 +642,52 @@ fun AppItemRow(
                     modifier = Modifier.padding(end = 8.dp)
                 )
             } else {
-                Switch(
-                    checked = app.isBlocked,
-                    onCheckedChange = { onToggle() },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = MaterialTheme.colorScheme.error,
-                        checkedTrackColor = MaterialTheme.colorScheme.errorContainer,
-                        uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val hasLimit = dailyLimitMinutes != null && dailyLimitMinutes > 0
+                    Surface(
+                        onClick = onSetLimit,
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (hasLimit) Amber500.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasLimit) Amber500.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.HourglassTop,
+                                contentDescription = "Set daily screen-time limit",
+                                modifier = Modifier.size(13.dp),
+                                tint = if (hasLimit) Amber500 else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = if (hasLimit) TimeUtils.formatMinutesToDuration(dailyLimitMinutes!!) else "Limit",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasLimit) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Switch(
+                        checked = app.isBlocked,
+                        onCheckedChange = { onToggle() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.error,
+                            checkedTrackColor = MaterialTheme.colorScheme.errorContainer,
+                            uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            uncheckedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -633,7 +696,9 @@ fun AppItemRow(
 @Composable
 fun ScreenTimeTrendsView(
     overview: ScreenTimeOverview,
+    dailyLimits: Map<String, Int> = emptyMap(),
     isLoading: Boolean,
+    onSetLimit: (packageName: String, appName: String) -> Unit = { _, _ -> },
     onRefresh: () -> Unit
 ) {
     if (isLoading) {
@@ -646,7 +711,7 @@ fun ScreenTimeTrendsView(
         return
     }
 
-    val days = overview.lastFiveDays
+    val days = overview.lastSevenDays
     var selectedDayIndex by remember(days.size) {
         mutableIntStateOf((days.size - 1).coerceAtLeast(0))
     }
@@ -800,12 +865,23 @@ fun ScreenTimeTrendsView(
             }
         }
 
-        // 2. Interactive 5-Day Screen Time Trend Chart (matches 7-Day Deep Focus Bar)
+        // 2. Interactive 7-Day Screen Time Trend Chart (distinct multi-color bars)
         if (days.isNotEmpty()) {
             item {
-                val maxFiveDayMin = (days.maxOfOrNull { it.summary.totalScreenTimeMinutes } ?: 0).coerceAtLeast(30)
-                val avgFiveDayMin = (days.sumOf { it.summary.totalScreenTimeMinutes } / days.size)
+                val maxSevenDayMin = (days.maxOfOrNull { it.summary.totalScreenTimeMinutes } ?: 0).coerceAtLeast(30)
+                val avgSevenDayMin = (days.sumOf { it.summary.totalScreenTimeMinutes } / days.size)
                 val selectedDay = days.getOrElse(selectedDayIndex) { days.last() }
+                val barPalette = remember {
+                    listOf(
+                        Indigo500,
+                        Sky500,
+                        Color(0xFF14B8A6),
+                        Emerald500,
+                        Amber500,
+                        Color(0xFFEC4899),
+                        Color(0xFF8B5CF6)
+                    )
+                }
 
                 ForgeCard(
                     borderColor = Sky500.copy(alpha = 0.28f),
@@ -823,14 +899,14 @@ fun ScreenTimeTrendsView(
                                     .padding(end = 12.dp)
                             ) {
                                 Text(
-                                    text = "5-DAY SCREEN TIME",
+                                    text = "7-DAY SCREEN TIME",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = skyText
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Device usage hours • tap a bar",
+                                    text = "7-day usage trend • tap any bar",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -845,13 +921,13 @@ fun ScreenTimeTrendsView(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
                                     Text(
-                                        text = TimeUtils.formatMinutesToDuration(avgFiveDayMin),
+                                        text = TimeUtils.formatMinutesToDuration(avgSevenDayMin),
                                         style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                                         fontWeight = FontWeight.Bold,
                                         color = skyText
                                     )
                                     Text(
-                                        text = "daily avg",
+                                        text = "7d avg",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -870,8 +946,10 @@ fun ScreenTimeTrendsView(
                         ) {
                             days.forEachIndexed { index, entry ->
                                 val mins = entry.summary.totalScreenTimeMinutes
-                                val ratio = mins.toFloat() / maxFiveDayMin.toFloat()
+                                val ratio = mins.toFloat() / maxSevenDayMin.toFloat()
                                 val isSelected = index == selectedDayIndex
+                                val dayBarColor = barPalette[index % barPalette.size]
+                                val dayTextColor = adaptiveAccentTextColor(dayBarColor, isDark)
                                 val animatedHeight by animateDpAsState(
                                     targetValue = if (mins > 0) (76f * ratio).dp.coerceAtLeast(6.dp) else 0.dp,
                                     animationSpec = if (resolvedEffects == ResolvedEffects.OFF) {
@@ -882,25 +960,25 @@ fun ScreenTimeTrendsView(
                                     label = "screenTimeBar_$index"
                                 )
                                 val highlightBg by animateColorAsState(
-                                    targetValue = if (isSelected) Sky500.copy(alpha = if (isDark) 0.18f else 0.14f) else Color.Transparent,
+                                    targetValue = if (isSelected) dayBarColor.copy(alpha = if (isDark) 0.20f else 0.14f) else Color.Transparent,
                                     label = "screenTimeHighlight_$index"
                                 )
 
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .background(highlightBg)
                                         .clickable { selectedDayIndex = index }
-                                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                                        .padding(vertical = 6.dp, horizontal = 2.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Bottom
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .width(22.dp)
+                                            .width(18.dp)
                                             .height(78.dp)
-                                            .clip(RoundedCornerShape(7.dp))
+                                            .clip(RoundedCornerShape(6.dp))
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
                                         contentAlignment = Alignment.BottomCenter
                                     ) {
@@ -909,7 +987,9 @@ fun ScreenTimeTrendsView(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .height(animatedHeight)
-                                                    .background(if (isSelected) Sky500 else Sky500.copy(alpha = 0.65f))
+                                                    .background(
+                                                        if (isSelected) dayBarColor else dayBarColor.copy(alpha = 0.72f)
+                                                    )
                                             )
                                         }
                                     }
@@ -917,8 +997,9 @@ fun ScreenTimeTrendsView(
                                     Text(
                                         text = entry.dayLabel,
                                         style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) skyText else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isSelected) dayTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1
                                     )
                                 }
@@ -1016,7 +1097,7 @@ fun ScreenTimeTrendsView(
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Text(
-                                    text = "TOP APP (5D)",
+                                    text = "TOP APP (7D)",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Emerald500
@@ -1236,8 +1317,27 @@ fun ScreenTimeTrendsView(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                 modifier = Modifier.weight(1f)
                             )
+                            val activeLimitMin = dailyLimits[appStat.packageName]
+                            Surface(
+                                onClick = { onSetLimit(appStat.packageName, appStat.appName) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (activeLimitMin != null) Amber500.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(end = 8.dp)
+                            ) {
+                                Text(
+                                    text = if (activeLimitMin != null) "Limit ${TimeUtils.formatMinutesToDuration(activeLimitMin)}" else "Set Limit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (activeLimitMin != null) Amber500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                             Text(
-                                text = TimeUtils.formatMinutesToDuration(appStat.totalMinutes),
+                                text = if (appStat.totalMinutes == 0 && appStat.totalTimeForegroundMillis > 0L) {
+                                    "< 1m"
+                                } else {
+                                    TimeUtils.formatMinutesToDuration(appStat.totalMinutes)
+                                },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = catColor
                             )
@@ -1510,6 +1610,88 @@ fun AttemptsLogView(
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppDailyLimitDialog(
+    appName: String,
+    currentLimitMinutes: Int?,
+    onSaveLimit: (Int?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var minutesText by remember(currentLimitMinutes) {
+        mutableStateOf(currentLimitMinutes?.toString() ?: "30")
+    }
+    val presets = listOf(15, 30, 45, 60, 90, 120)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Daily Limit • $appName",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Set a daily foreground time budget. KoorVaal will lock $appName automatically once this budget is reached today.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { preset ->
+                        val selected = minutesText.toIntOrNull() == preset
+                        FilterChip(
+                            selected = selected,
+                            onClick = { minutesText = preset.toString() },
+                            label = { Text(TimeUtils.formatMinutesToDuration(preset)) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { raw ->
+                        minutesText = raw.filter { it.isDigit() }.take(4)
+                    },
+                    label = { Text("Custom minutes per day") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val mins = minutesText.toIntOrNull()?.coerceIn(1, 24 * 60)
+                    if (mins != null) {
+                        onSaveLimit(mins)
+                    }
+                },
+                enabled = (minutesText.toIntOrNull() ?: 0) in 1..(24 * 60)
+            ) {
+                Text("Save Limit")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (currentLimitMinutes != null && currentLimitMinutes > 0) {
+                    TextButton(onClick = { onSaveLimit(null) }) {
+                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable

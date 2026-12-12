@@ -61,4 +61,26 @@ class WatcherGateTest {
         assertFalse(WatcherGateLogic.shouldPoll(isScreenInteractive = true, snapshot = paused, nowMillis = now))
         assertTrue(WatcherGateLogic.shouldPoll(isScreenInteractive = true, snapshot = paused, nowMillis = now + 300_001L))
     }
+
+    @Test
+    fun `shouldPoll returns true when screen on and per-app time limits exist even if profile is OFF`() {
+        val offEmpty = PolicySnapshot(
+            activeProfile = BlockingProfile.OFF,
+            blockedApps = emptySet()
+        )
+        assertTrue(
+            WatcherGateLogic.shouldPoll(
+                isScreenInteractive = true,
+                snapshot = offEmpty,
+                hasAppTimeLimits = true
+            )
+        )
+        assertFalse(
+            WatcherGateLogic.shouldPoll(
+                isScreenInteractive = false,
+                snapshot = offEmpty,
+                hasAppTimeLimits = true
+            )
+        )
+    }
 }

@@ -119,6 +119,7 @@ class BlockedAppActivity : ComponentActivity() {
         val isPrivateRule = intent.getBooleanExtra(EXTRA_IS_PRIVATE_RULE, false)
         val isSiteBlocked = intent.getBooleanExtra(EXTRA_IS_SITE_BLOCKED, false)
         val blockedDomain = intent.getStringExtra(EXTRA_BLOCKED_DOMAIN) ?: ""
+        val dailyLimitMinutes = intent.getIntExtra(EXTRA_DAILY_LIMIT_MINUTES, 0)
         if (isPrivateRule) {
             window.setFlags(
                 WindowManager.LayoutParams.FLAG_SECURE,
@@ -147,6 +148,7 @@ class BlockedAppActivity : ComponentActivity() {
                         isPrivateRule = isPrivateRule,
                         isSiteBlocked = isSiteBlocked,
                         blockedDomain = blockedDomain,
+                        dailyLimitMinutes = dailyLimitMinutes,
                         activeProfile = policy.activeProfile,
                         onGoHome = { sendUserHome() },
                         onEmergencyBypass = {
@@ -181,6 +183,7 @@ class BlockedAppActivity : ComponentActivity() {
         const val EXTRA_IS_PRIVATE_RULE = "extra_is_private_rule"
         const val EXTRA_IS_SITE_BLOCKED = "extra_is_site_blocked"
         const val EXTRA_BLOCKED_DOMAIN = "extra_blocked_domain"
+        const val EXTRA_DAILY_LIMIT_MINUTES = "extra_daily_limit_minutes"
         const val EXTRA_REASON = "extra_reason"
     }
 }
@@ -191,6 +194,7 @@ fun BlockedAppContent(
     isPrivateRule: Boolean = false,
     isSiteBlocked: Boolean = false,
     blockedDomain: String = "",
+    dailyLimitMinutes: Int = 0,
     activeProfile: BlockingProfile = BlockingProfile.STRICT,
     onGoHome: () -> Unit,
     onEmergencyBypass: () -> Unit
@@ -311,9 +315,14 @@ fun BlockedAppContent(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
-                        text = "Time to Focus",
+                        text = if (dailyLimitMinutes > 0) {
+                            "Daily Limit Reached (${TimeUtils.formatMinutesToDuration(dailyLimitMinutes)})"
+                        } else {
+                            "Time to Focus"
+                        },
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -323,15 +332,25 @@ fun BlockedAppContent(
                     } else {
                         ""
                     }
-                    val subtitleText = com.focusforge.app.util.ReminderMessageFormatter.formatAppBlockHook(
-                        context = context,
-                        activeWork = activeWork,
-                        blockedTarget = when {
-                            isSiteBlocked -> "this site"
-                            isPrivateRule -> "this app"
-                            else -> appName
+                    val subtitleText = if (dailyLimitMinutes > 0) {
+                        val limitLabel = TimeUtils.formatMinutesToDuration(dailyLimitMinutes)
+                        val name = appName.ifBlank { "this app" }
+                        if (activeWork.isNotBlank()) {
+                            "You've used your $limitLabel daily limit for $name. Get back to $activeWork."
+                        } else {
+                            "You've reached your $limitLabel daily screen-time limit for $name."
                         }
-                    )
+                    } else {
+                        com.focusforge.app.util.ReminderMessageFormatter.formatAppBlockHook(
+                            context = context,
+                            activeWork = activeWork,
+                            blockedTarget = when {
+                                isSiteBlocked -> "this site"
+                                isPrivateRule -> "this app"
+                                else -> appName
+                            }
+                        )
+                    }
 
                     Text(
                         text = com.focusforge.app.util.ReminderMessageFormatter.styleWithUserName(

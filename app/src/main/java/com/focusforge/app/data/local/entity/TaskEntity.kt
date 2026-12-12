@@ -17,13 +17,16 @@ enum class TaskPriority(
     val meaning: String,
     val sortOrder: Int
 ) {
-    DO_NOW("Do Now", "Urgent & Important", 0),
-    PLAN("Plan", "Important • Not Urgent", 1),
-    QUICK("Quick", "Urgent • Low Impact", 2),
-    LATER("Later", "Low Priority", 3);
+    DO_NOW("Do First", "Urgent & Important", 0),
+    PLAN("Schedule", "Important • Not Urgent", 1),
+    QUICK("Delegate", "Urgent • Less Important", 2),
+    LATER("Later", "Not Urgent • Low Impact", 3);
+
+    val matrixQuad: String
+        get() = "Q${sortOrder + 1}"
 
     val numberedLabel: String
-        get() = "#${sortOrder + 1} $shortLabel"
+        get() = "$matrixQuad • $shortLabel"
 
     fun nextPriority(): TaskPriority = entries[(ordinal + 1) % entries.size]
 

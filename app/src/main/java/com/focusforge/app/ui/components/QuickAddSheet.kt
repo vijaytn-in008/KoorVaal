@@ -223,7 +223,7 @@ fun QuickAddBottomSheet(
             ) {
                 TaskPriority.entries.forEach { pri ->
                     ForgeChip(
-                        label = pri.shortLabel,
+                        label = pri.numberedLabel,
                         selected = selectedPriority == pri,
                         onClick = { selectedPriority = pri }
                     )

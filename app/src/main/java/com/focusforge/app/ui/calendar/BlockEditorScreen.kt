@@ -463,26 +463,57 @@ private fun TaskCreationForm(
         }
     }
 
-    Text("Priority", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        TaskPriority.entries.forEach { pri ->
-            FilterChip(
-                selected = state.priority == pri,
-                onClick = { onUpdate { it.copy(priority = pri) } },
-                label = {
-                    Column {
-                        Text(pri.numberedLabel, fontWeight = FontWeight.Bold)
-                        Text(
-                            pri.meaning,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+    Text("Eisenhower Matrix Priority", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+    val matrixRows = remember {
+        listOf(
+            TaskPriority.DO_NOW to TaskPriority.PLAN,
+            TaskPriority.QUICK to TaskPriority.LATER
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        matrixRows.forEach { (leftPri, rightPri) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(leftPri, rightPri).forEach { pri ->
+                    val selected = state.priority == pri
+                    val quadColor = when (pri) {
+                        TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error
+                        TaskPriority.PLAN -> com.focusforge.app.ui.theme.Indigo500
+                        TaskPriority.QUICK -> com.focusforge.app.ui.theme.Amber500
+                        TaskPriority.LATER -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        onClick = { onUpdate { it.copy(priority = pri) } },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) quadColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(
+                            if (selected) 1.5.dp else 1.dp,
+                            if (selected) quadColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = pri.numberedLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) quadColor else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = pri.meaning,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-            )
+            }
         }
     }
 

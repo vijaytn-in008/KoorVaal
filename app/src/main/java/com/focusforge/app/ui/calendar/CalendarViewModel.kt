@@ -1029,6 +1029,33 @@ class CalendarViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Zero-friction instant Inbox capture (< 1s) directly from the Tasks page.
+     */
+    fun quickAddInboxTask(
+        rawTitle: String,
+        groupName: String = "",
+        priority: com.focusforge.app.data.local.entity.TaskPriority = com.focusforge.app.data.local.entity.TaskPriority.PLAN
+    ) {
+        val cleanTitle = rawTitle.trim()
+        if (cleanTitle.isEmpty()) return
+        val cleanGroup = groupName.trim().let { if (it.equals("Inbox", ignoreCase = true)) "" else it }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            taskDao.insertTask(
+                TaskEntity(
+                    title = cleanTitle,
+                    dueDate = null,
+                    groupName = cleanGroup,
+                    priority = priority.name,
+                    status = TaskStatus.OPEN.name,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
     fun renameTaskGroup(oldGroupName: String, newGroupName: String) {
         val cleanOld = oldGroupName.trim()
         val cleanNew = newGroupName.trim()

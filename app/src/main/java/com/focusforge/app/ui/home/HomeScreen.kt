@@ -2321,13 +2321,13 @@ fun HomeScreen(
 
                     // Weekly, Monthly, Yearly & Custom Day-Range Accountability PDF Export Card
                     var pdfOptions by remember { mutableStateOf(com.focusforge.app.util.PdfReportOptions()) }
+                    val pdfExportResult by viewModel.pdfExportResult.collectAsState()
                     val todayDateStr = remember {
                         java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                             .format(java.util.Date())
                     }
                     var customStartDate by remember { mutableStateOf(todayDateStr) }
                     var customEndDate by remember { mutableStateOf(todayDateStr) }
-                    var showCustomDaysPanel by remember { mutableStateOf(false) }
 
                     fun openReportDatePicker(initialKey: String, onPicked: (String) -> Unit) {
                         val parts = initialKey.split("-")
@@ -2356,6 +2356,19 @@ fun HomeScreen(
                         return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(c.time)
                     }
 
+                    fun launchExport(destination: com.focusforge.app.util.PdfExportDestination) {
+                        viewModel.exportAccountabilityPdf(
+                            options = pdfOptions.copy(
+                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked,
+                                customStartDateKey = if (pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.CUSTOM) customStartDate else null,
+                                customEndDateKey = if (pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.CUSTOM) customEndDate else null
+                            ),
+                            selectedBadIds = selectedBadActivityIds,
+                            selectedWeekdayFilter = selectedBadWeekdays,
+                            destination = destination
+                        )
+                    }
+
                     ForgeCard(
                         level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
                         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
@@ -2364,56 +2377,55 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Accountability PDF Reports",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                FilterChip(
-                                    selected = showCustomDaysPanel,
-                                    onClick = { showCustomDaysPanel = !showCustomDaysPanel },
-                                    label = { Text(if (showCustomDaysPanel) "Hide Custom Days" else "Select Days", style = MaterialTheme.typography.labelSmall) },
-                                    colors = chipColors
-                                )
-                            }
                             Text(
-                                text = "Every report includes completed & incomplete Tasks, Activities, Time Blocks, and day-by-day Screen Time (most consumed app & peak usage times).",
+                                text = "Accountability PDF Reports",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Includes overall Good/Needs-Attention insights, Skip Reasons breakdown, Day-by-Day cards, Tasks, Activities, Time Blocks & Screen Time peaks.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
-                            if (privateHabitsUnlocked) {
-                                @OptIn(ExperimentalLayoutApi::class)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    FilterChip(
-                                        selected = pdfOptions.includeBadActivities,
-                                        onClick = { pdfOptions = pdfOptions.copy(includeBadActivities = !pdfOptions.includeBadActivities) },
-                                        label = { Text("Include Private Habits in PDF") },
-                                        colors = chipColors
-                                    )
-                                }
-                                if (pdfOptions.includeBadActivities) {
-                                    val dayNote = if (selectedBadWeekdays.isEmpty()) "All days"
-                                    else com.focusforge.app.scheduling.BadHabitReportAnalyzer.formatWeekdays(selectedBadWeekdays)
-                                    val countNote = if (selectedBadActivityIds.isEmpty()) "All unlocked habits"
-                                    else "${selectedBadActivityIds.size} selected"
-                                    Text(
-                                        text = "Bad habits filter: $countNote • Regular days: $dayNote",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                            // Step 1: Select Period or Custom Days
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.WEEKLY,
+                                    onClick = { pdfOptions = pdfOptions.copy(period = com.focusforge.app.util.PdfReportPeriod.WEEKLY) },
+                                    label = { Text("Weekly (7d)") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.MONTHLY,
+                                    onClick = {
+                                        if (uiState.hasUsedOverMonths) {
+                                            pdfOptions = pdfOptions.copy(period = com.focusforge.app.util.PdfReportPeriod.MONTHLY)
+                                        }
+                                    },
+                                    enabled = uiState.hasUsedOverMonths,
+                                    label = { Text(if (uiState.hasUsedOverMonths) "Monthly" else "Month (${uiState.usageSpanDays}/28d)") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.YEARLY,
+                                    onClick = { pdfOptions = pdfOptions.copy(period = com.focusforge.app.util.PdfReportPeriod.YEARLY) },
+                                    label = { Text("Yearly") },
+                                    colors = chipColors
+                                )
+                                FilterChip(
+                                    selected = pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.CUSTOM,
+                                    onClick = { pdfOptions = pdfOptions.copy(period = com.focusforge.app.util.PdfReportPeriod.CUSTOM) },
+                                    label = { Text("Custom Days") },
+                                    colors = chipColors
+                                )
                             }
 
-                            if (showCustomDaysPanel) {
+                            if (pdfOptions.period == com.focusforge.app.util.PdfReportPeriod.CUSTOM) {
                                 @OptIn(ExperimentalLayoutApi::class)
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2458,94 +2470,103 @@ fun HomeScreen(
                                         Text("To: $customEndDate", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                     }
                                 }
-                                Button(
-                                    onClick = {
-                                        viewModel.exportAccountabilityPdf(
-                                            options = pdfOptions.copy(
-                                                period = com.focusforge.app.util.PdfReportPeriod.CUSTOM,
-                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked,
-                                                customStartDateKey = customStartDate,
-                                                customEndDateKey = customEndDate
-                                            ),
-                                            selectedBadIds = selectedBadActivityIds,
-                                            selectedWeekdayFilter = selectedBadWeekdays
-                                        )
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp)
+                            }
+
+                            if (privateHabitsUnlocked) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text("Export Selected Days PDF ($customStartDate – $customEndDate)", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                    FilterChip(
+                                        selected = pdfOptions.includeBadActivities,
+                                        onClick = { pdfOptions = pdfOptions.copy(includeBadActivities = !pdfOptions.includeBadActivities) },
+                                        label = { Text("Include Private Habits in PDF") },
+                                        colors = chipColors
+                                    )
+                                }
+                                if (pdfOptions.includeBadActivities) {
+                                    val dayNote = if (selectedBadWeekdays.isEmpty()) "All days"
+                                    else com.focusforge.app.scheduling.BadHabitReportAnalyzer.formatWeekdays(selectedBadWeekdays)
+                                    val countNote = if (selectedBadActivityIds.isEmpty()) "All unlocked habits"
+                                    else "${selectedBadActivityIds.size} selected"
+                                    Text(
+                                        text = "Bad habits filter: $countNote • Regular days: $dayNote",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
 
+                            // Step 2: Download PDF directly OR Share PDF
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = {
-                                        viewModel.exportAccountabilityPdf(
-                                            options = pdfOptions.copy(
-                                                period = com.focusforge.app.util.PdfReportPeriod.WEEKLY,
-                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
-                                            ),
-                                            selectedBadIds = selectedBadActivityIds,
-                                            selectedWeekdayFilter = selectedBadWeekdays
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                                ) {
-                                    Text("Weekly PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
-                                }
-                                OutlinedButton(
-                                    enabled = uiState.hasUsedOverMonths,
-                                    onClick = {
-                                        viewModel.exportAccountabilityPdf(
-                                            options = pdfOptions.copy(
-                                                period = com.focusforge.app.util.PdfReportPeriod.MONTHLY,
-                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
-                                            ),
-                                            selectedBadIds = selectedBadActivityIds,
-                                            selectedWeekdayFilter = selectedBadWeekdays
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        if (uiState.hasUsedOverMonths) "Monthly" else "Month (${uiState.usageSpanDays}/28d)",
-                                        maxLines = 1,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        viewModel.exportAccountabilityPdf(
-                                            options = pdfOptions.copy(
-                                                period = com.focusforge.app.util.PdfReportPeriod.YEARLY,
-                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
-                                            ),
-                                            selectedBadIds = selectedBadActivityIds,
-                                            selectedWeekdayFilter = selectedBadWeekdays
-                                        )
-                                    },
+                                    onClick = { launchExport(com.focusforge.app.util.PdfExportDestination.DOWNLOAD_TO_DEVICE) },
                                     modifier = Modifier.weight(1f),
                                     colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
                                     shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                                 ) {
-                                    Text("Yearly PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                    Text("Download PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = { launchExport(com.focusforge.app.util.PdfExportDestination.SHARE) },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Share PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            if (!uiState.hasUsedOverMonths) {
-                                Text(
-                                    text = "Monthly PDF unlocks once usage spans across multiple weeks/months.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+
+                            // Confirmation banner after Download with 1-tap Open PDF
+                            pdfExportResult?.let { res ->
+                                if (res.destination == com.focusforge.app.util.PdfExportDestination.DOWNLOAD_TO_DEVICE) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (res.success) Emerald500.copy(alpha = 0.14f) else MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (res.success) "Saved: ${res.savedLocationLabel}" else (res.errorMessage ?: "Download failed"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (res.success) Emerald500 else MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                            )
+                                            if (res.success && res.contentUri != null) {
+                                                com.focusforge.app.ui.components.ForgeActionPill(
+                                                    text = "Open PDF",
+                                                    isPrimary = true,
+                                                    accentColor = Emerald500,
+                                                    onClick = {
+                                                        try {
+                                                            val openIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                                                setDataAndType(res.contentUri, "application/pdf")
+                                                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                            }
+                                                            context.startActivity(openIntent)
+                                                        } catch (_: Exception) {
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                "Saved in ${res.savedLocationLabel}",
+                                                                android.widget.Toast.LENGTH_LONG
+                                                            ).show()
+                                                        }
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

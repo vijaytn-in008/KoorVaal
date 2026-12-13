@@ -1321,6 +1321,7 @@ fun HomeScreen(
         var privateUnlockTapArmed by remember { mutableStateOf(false) }
         var privateHabitsUnlocked by remember { mutableStateOf(false) }
         var selectedBadActivityIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+        var selectedBadWeekdays by remember { mutableStateOf<Set<Int>>(emptySet()) }
 
         DisposableEffect(lifecycleOwner) {
             val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
@@ -1328,6 +1329,7 @@ fun HomeScreen(
                     privateUnlockTapArmed = false
                     privateHabitsUnlocked = false
                     selectedBadActivityIds = emptySet()
+                    selectedBadWeekdays = emptySet()
                     shareOptions = shareOptions.copy(showBadActivities = false)
                 }
             }
@@ -1389,14 +1391,21 @@ fun HomeScreen(
         val filteredBadSummaries = if (privateHabitsUnlocked && shareOptions.showBadActivities) {
             uiState.badActivityShareItems
                 .filter { it.id in selectedBadActivityIds }
+                .filter {
+                    com.focusforge.app.scheduling.BadHabitReportAnalyzer.matchesSelectedWeekdays(
+                        it.regularIsoDays,
+                        selectedBadWeekdays
+                    )
+                }
                 .map { item ->
                     val isClean = item.slipsToday == 0
+                    val regTag = if (item.regularDaysLabel.isNotBlank()) " • Reg: ${item.regularDaysLabel}" else ""
                     val text = if (item.cleanDaysToday > 0 && isClean) {
-                        "${item.name}: Clean Day ✓ (${item.resistedToday} resisted)"
+                        "${item.name}: Clean Day ✓ (${item.resistedToday} resisted)$regTag"
                     } else if (isClean) {
-                        "${item.name}: Clean (${item.resistedToday} resisted)"
+                        "${item.name}: Clean (${item.resistedToday} resisted)$regTag"
                     } else {
-                        "${item.name}: ${item.slipsToday} slip(s), ${item.resistedToday} resisted"
+                        "${item.name}: ${item.slipsToday} slip(s), ${item.resistedToday} resisted$regTag"
                     }
                     text to isClean
                 }
@@ -2205,6 +2214,7 @@ fun HomeScreen(
                                                 privateHabitsUnlocked = false
                                                 privateUnlockTapArmed = false
                                                 selectedBadActivityIds = emptySet()
+                                                selectedBadWeekdays = emptySet()
                                                 shareOptions = shareOptions.copy(showBadActivities = false)
                                             }
                                             privateUnlockTapArmed -> authenticatePrivateShare()
@@ -2221,25 +2231,75 @@ fun HomeScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else {
+                                    Text(
+                                        text = "Filter by regular occurrence day:",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                     @OptIn(ExperimentalLayoutApi::class)
                                     FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        uiState.badActivityShareItems.forEach { badItem ->
-                                            val isSelected = badItem.id in selectedBadActivityIds
-                                            val statusStr = if (badItem.slipsToday == 0) "Clean" else "${badItem.slipsToday} slip"
+                                        FilterChip(
+                                            selected = selectedBadWeekdays.isEmpty(),
+                                            onClick = { selectedBadWeekdays = emptySet() },
+                                            label = { Text("All Days", style = MaterialTheme.typography.labelSmall) },
+                                            colors = chipColors
+                                        )
+                                        (1..7).forEach { iso ->
+                                            val active = iso in selectedBadWeekdays
                                             FilterChip(
-                                                selected = isSelected,
+                                                selected = active,
                                                 onClick = {
-                                                    val next = if (isSelected) selectedBadActivityIds - badItem.id else selectedBadActivityIds + badItem.id
-                                                    selectedBadActivityIds = next
-                                                    shareOptions = shareOptions.copy(showBadActivities = next.isNotEmpty())
+                                                    selectedBadWeekdays = if (active) selectedBadWeekdays - iso else selectedBadWeekdays + iso
                                                 },
-                                                label = { Text("${badItem.name} ($statusStr)", maxLines = 1) },
+                                                label = {
+                                                    Text(
+                                                        com.focusforge.app.scheduling.BadHabitReportAnalyzer.isoWeekdayLabel(iso),
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                },
                                                 colors = chipColors
                                             )
+                                        }
+                                    }
+                                    val dayMatchedBadItems = uiState.badActivityShareItems.filter {
+                                        com.focusforge.app.scheduling.BadHabitReportAnalyzer.matchesSelectedWeekdays(
+                                            it.regularIsoDays,
+                                            selectedBadWeekdays
+                                        )
+                                    }
+                                    if (dayMatchedBadItems.isEmpty()) {
+                                        Text(
+                                            text = "No bad habits regularly occur on the selected day(s).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        @OptIn(ExperimentalLayoutApi::class)
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            dayMatchedBadItems.forEach { badItem ->
+                                                val isSelected = badItem.id in selectedBadActivityIds
+                                                val statusStr = if (badItem.slipsToday == 0) "Clean" else "${badItem.slipsToday} slip"
+                                                val regStr = if (badItem.regularDaysLabel.isNotBlank()) " • ${badItem.regularDaysLabel}" else ""
+                                                FilterChip(
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        val next = if (isSelected) selectedBadActivityIds - badItem.id else selectedBadActivityIds + badItem.id
+                                                        selectedBadActivityIds = next
+                                                        shareOptions = shareOptions.copy(showBadActivities = next.isNotEmpty())
+                                                    },
+                                                    label = { Text("${badItem.name} ($statusStr$regStr)", maxLines = 1) },
+                                                    colors = chipColors
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2259,8 +2319,43 @@ fun HomeScreen(
                         )
                     }
 
-                    // Monthly & Yearly Accountability PDF Export Card
+                    // Weekly, Monthly, Yearly & Custom Day-Range Accountability PDF Export Card
                     var pdfOptions by remember { mutableStateOf(com.focusforge.app.util.PdfReportOptions()) }
+                    val todayDateStr = remember {
+                        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+                            .format(java.util.Date())
+                    }
+                    var customStartDate by remember { mutableStateOf(todayDateStr) }
+                    var customEndDate by remember { mutableStateOf(todayDateStr) }
+                    var showCustomDaysPanel by remember { mutableStateOf(false) }
+
+                    fun openReportDatePicker(initialKey: String, onPicked: (String) -> Unit) {
+                        val parts = initialKey.split("-")
+                        val cal = java.util.Calendar.getInstance()
+                        if (parts.size == 3) {
+                            cal.set(
+                                parts[0].toIntOrNull() ?: cal.get(java.util.Calendar.YEAR),
+                                (parts[1].toIntOrNull() ?: 1) - 1,
+                                parts[2].toIntOrNull() ?: cal.get(java.util.Calendar.DAY_OF_MONTH)
+                            )
+                        }
+                        android.app.DatePickerDialog(
+                            context,
+                            { _, yr, mo, day ->
+                                val picked = String.format(java.util.Locale.US, "%04d-%02d-%02d", yr, mo + 1, day)
+                                onPicked(picked)
+                            },
+                            cal.get(java.util.Calendar.YEAR),
+                            cal.get(java.util.Calendar.MONTH),
+                            cal.get(java.util.Calendar.DAY_OF_MONTH)
+                        ).show()
+                    }
+
+                    fun shiftDaysKey(daysAgo: Int): String {
+                        val c = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, -daysAgo) }
+                        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(c.time)
+                    }
+
                     ForgeCard(
                         level = com.focusforge.app.ui.theme.GlassLevel.SUBTLE,
                         borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
@@ -2269,58 +2364,141 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Accountability PDF Reports",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                FilterChip(
+                                    selected = showCustomDaysPanel,
+                                    onClick = { showCustomDaysPanel = !showCustomDaysPanel },
+                                    label = { Text(if (showCustomDaysPanel) "Hide Custom Days" else "Select Days", style = MaterialTheme.typography.labelSmall) },
+                                    colors = chipColors
+                                )
+                            }
                             Text(
-                                text = "Accountability PDF Reports",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Choose what to include for your accountability partner:",
+                                text = "Every report includes completed & incomplete Tasks, Activities, Time Blocks, and day-by-day Screen Time (most consumed app & peak usage times).",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            @OptIn(ExperimentalLayoutApi::class)
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                FilterChip(
-                                    selected = pdfOptions.includeTimeBlocks,
-                                    onClick = { pdfOptions = pdfOptions.copy(includeTimeBlocks = !pdfOptions.includeTimeBlocks) },
-                                    label = { Text("Time Blocks") },
-                                    colors = chipColors
-                                )
-                                FilterChip(
-                                    selected = pdfOptions.includeTasks,
-                                    onClick = { pdfOptions = pdfOptions.copy(includeTasks = !pdfOptions.includeTasks) },
-                                    label = { Text("Tasks") },
-                                    colors = chipColors
-                                )
-                                FilterChip(
-                                    selected = pdfOptions.includeActivities,
-                                    onClick = { pdfOptions = pdfOptions.copy(includeActivities = !pdfOptions.includeActivities) },
-                                    label = { Text("Activities") },
-                                    colors = chipColors
-                                )
-                                FilterChip(
-                                    selected = pdfOptions.includeScreenTime,
-                                    onClick = { pdfOptions = pdfOptions.copy(includeScreenTime = !pdfOptions.includeScreenTime) },
-                                    label = { Text("Screen Time") },
-                                    colors = chipColors
-                                )
-                                if (privateHabitsUnlocked) {
+
+                            if (privateHabitsUnlocked) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     FilterChip(
                                         selected = pdfOptions.includeBadActivities,
                                         onClick = { pdfOptions = pdfOptions.copy(includeBadActivities = !pdfOptions.includeBadActivities) },
-                                        label = { Text("Private Habits") },
+                                        label = { Text("Include Private Habits in PDF") },
                                         colors = chipColors
                                     )
                                 }
+                                if (pdfOptions.includeBadActivities) {
+                                    val dayNote = if (selectedBadWeekdays.isEmpty()) "All days"
+                                    else com.focusforge.app.scheduling.BadHabitReportAnalyzer.formatWeekdays(selectedBadWeekdays)
+                                    val countNote = if (selectedBadActivityIds.isEmpty()) "All unlocked habits"
+                                    else "${selectedBadActivityIds.size} selected"
+                                    Text(
+                                        text = "Bad habits filter: $countNote • Regular days: $dayNote",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
+
+                            if (showCustomDaysPanel) {
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        0 to "Today (1d)",
+                                        2 to "Last 3d",
+                                        6 to "Last 7d",
+                                        13 to "Last 14d"
+                                    ).forEach { (ago, lbl) ->
+                                        val sKey = shiftDaysKey(ago)
+                                        FilterChip(
+                                            selected = customStartDate == sKey && customEndDate == todayDateStr,
+                                            onClick = {
+                                                customStartDate = sKey
+                                                customEndDate = todayDateStr
+                                            },
+                                            label = { Text(lbl, style = MaterialTheme.typography.labelSmall) },
+                                            colors = chipColors
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { openReportDatePicker(customStartDate) { customStartDate = it } },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("From: $customStartDate", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openReportDatePicker(customEndDate) { customEndDate = it } },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text("To: $customEndDate", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.exportAccountabilityPdf(
+                                            options = pdfOptions.copy(
+                                                period = com.focusforge.app.util.PdfReportPeriod.CUSTOM,
+                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked,
+                                                customStartDateKey = customStartDate,
+                                                customEndDateKey = customEndDate
+                                            ),
+                                            selectedBadIds = selectedBadActivityIds,
+                                            selectedWeekdayFilter = selectedBadWeekdays
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Export Selected Days PDF ($customStartDate – $customEndDate)", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.exportAccountabilityPdf(
+                                            options = pdfOptions.copy(
+                                                period = com.focusforge.app.util.PdfReportPeriod.WEEKLY,
+                                                includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
+                                            ),
+                                            selectedBadIds = selectedBadActivityIds,
+                                            selectedWeekdayFilter = selectedBadWeekdays
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                                ) {
+                                    Text("Weekly PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
                                 OutlinedButton(
                                     enabled = uiState.hasUsedOverMonths,
                                     onClick = {
@@ -2329,13 +2507,19 @@ fun HomeScreen(
                                                 period = com.focusforge.app.util.PdfReportPeriod.MONTHLY,
                                                 includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
                                             ),
-                                            selectedBadIds = selectedBadActivityIds
+                                            selectedBadIds = selectedBadActivityIds,
+                                            selectedWeekdayFilter = selectedBadWeekdays
                                         )
                                     },
                                     modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                                 ) {
-                                    Text(if (uiState.hasUsedOverMonths) "Monthly PDF" else "Monthly (${uiState.usageSpanDays}/28d)")
+                                    Text(
+                                        if (uiState.hasUsedOverMonths) "Monthly" else "Month (${uiState.usageSpanDays}/28d)",
+                                        maxLines = 1,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                                 Button(
                                     onClick = {
@@ -2344,14 +2528,16 @@ fun HomeScreen(
                                                 period = com.focusforge.app.util.PdfReportPeriod.YEARLY,
                                                 includeBadActivities = pdfOptions.includeBadActivities && privateHabitsUnlocked
                                             ),
-                                            selectedBadIds = selectedBadActivityIds
+                                            selectedBadIds = selectedBadActivityIds,
+                                            selectedWeekdayFilter = selectedBadWeekdays
                                         )
                                     },
                                     modifier = Modifier.weight(1f),
                                     colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
-                                    shape = RoundedCornerShape(12.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                                 ) {
-                                    Text("Yearly PDF")
+                                    Text("Yearly PDF", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             if (!uiState.hasUsedOverMonths) {

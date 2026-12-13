@@ -35,6 +35,7 @@ import kotlin.math.min
 interface ScreenTimeRepository {
     suspend fun getTodayScreenTimeSummary(): DailyScreenTimeSummary
     suspend fun getScreenTimeOverview(): ScreenTimeOverview
+    suspend fun getDailySummariesInRange(startDateKey: String, endDateKey: String): List<DayScreenTimeEntry>
     fun getTodayPackageUsageMillis(packageName: String): Long
 }
 
@@ -124,6 +125,62 @@ class ScreenTimeRepositoryImpl @Inject constructor(
             maxDayEntry = maxDayEntry,
             overallMaxApp = overallMaxApp
         )
+    }
+
+    override suspend fun getDailySummariesInRange(
+        startDateKey: String,
+        endDateKey: String
+    ): List<DayScreenTimeEntry> = withContext(Dispatchers.IO) {
+        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return@withContext emptyList()
+        val parseFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayFmt = SimpleDateFormat("EEE", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("MMM d", Locale.getDefault())
+        val now = System.currentTimeMillis()
+        val todayCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }
+        val startMs = try { parseFmt.parse(startDateKey)?.time } catch (_: Exception) { null } ?: return@withContext emptyList()
+        val rawEndMs = try { parseFmt.parse(endDateKey)?.time } catch (_: Exception) { null } ?: startMs
+        val clampedEndMs = min(rawEndMs, todayCal.timeInMillis)
+        if (clampedEndMs < startMs) return@withContext emptyList()
+
+        val cursor = Calendar.getInstance().apply {
+            timeInMillis = startMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val allDayStarts = mutableListOf<Long>()
+        while (cursor.timeInMillis <= clampedEndMs) {
+            allDayStarts.add(cursor.timeInMillis)
+            cursor.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        // Cap detailed daily scan at most recent 31 days in range so annual reports remain instant
+        val targetStarts = if (allDayStarts.size > 31) allDayStarts.takeLast(31) else allDayStarts
+        val todayStartMs = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        targetStarts.map { dayStart ->
+            val dayEnd = if (dayStart >= todayStartMs) now else dayStart + 86_400_000L - 1L
+            val summary = computeSummaryForWindow(usageStatsManager, dayStart, dayEnd)
+            val label = if (dayStart == todayStartMs) "Today" else dayFmt.format(Date(dayStart))
+            DayScreenTimeEntry(
+                dayLabel = label,
+                dateLabel = dateFmt.format(Date(dayStart)),
+                dayStartMillis = dayStart,
+                summary = summary
+            )
+        }
     }
 
     private fun findOverallMaxApp(
@@ -284,6 +341,15 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                     "${timeFmt.format(Date(interval.start))} – ${timeFmt.format(Date(interval.end))}"
                 }
 
+            val peakBucket = ScreenTimeCalculator.peakHourBucket(stat.mergedActiveIntervals, startTime)
+            val peakHourLabel = if (peakBucket != null) {
+                val h = peakBucket.first
+                val slotStart = startTime + h * 3_600_000L
+                val slotEnd = slotStart + 3_600_000L
+                val hrFmt = SimpleDateFormat(if (is24Hour) "HH:mm" else "h a", Locale.getDefault())
+                "${hrFmt.format(Date(slotStart))}–${hrFmt.format(Date(slotEnd))}"
+            } else ""
+
             appUsageList.add(
                 AppUsageStat(
                     packageName = pkgName,
@@ -292,7 +358,8 @@ class ScreenTimeRepositoryImpl @Inject constructor(
                     totalTimeForegroundMillis = appForegroundMillis,
                     categoryMedium = category,
                     sessionCount = stat.sessionCount,
-                    usageWindows = usageWindows
+                    usageWindows = usageWindows,
+                    peakHourWindow = peakHourLabel
                 )
             )
         }

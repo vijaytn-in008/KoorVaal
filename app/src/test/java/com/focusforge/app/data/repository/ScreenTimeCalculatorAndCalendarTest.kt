@@ -92,6 +92,20 @@ class ScreenTimeCalculatorAndCalendarTest {
     }
 
     @Test
+    fun peakHourBucketIdentifiesHourWithHighestForegroundUsage() {
+        val dayStart = 100_000_000L
+        val intervals = listOf(
+            // 10m in hour 9
+            ScreenTimeCalculator.TimeInterval(dayStart + 9 * 3_600_000L, dayStart + 9 * 3_600_000L + 600_000L),
+            // 40m in hour 21 (9 PM)
+            ScreenTimeCalculator.TimeInterval(dayStart + 21 * 3_600_000L + 300_000L, dayStart + 21 * 3_600_000L + 2_700_000L)
+        )
+        val peak = ScreenTimeCalculator.peakHourBucket(intervals, dayStart)
+        assertEquals(21, peak?.first)
+        assertEquals(2_400_000L, peak?.second)
+    }
+
+    @Test
     fun fiveYearAndSingleYearCalendarDayCountsHandleLeapYears() {
         assertEquals(365, daysInCalendarYear(2026))
         assertEquals(366, daysInCalendarYear(2028))

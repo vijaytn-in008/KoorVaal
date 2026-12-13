@@ -15,17 +15,21 @@ import java.util.Date
 import java.util.Locale
 
 enum class PdfReportPeriod(val title: String) {
+    WEEKLY("Weekly Accountability Report"),
     MONTHLY("Monthly Accountability Report"),
-    YEARLY("Yearly Accountability Report")
+    YEARLY("Yearly Accountability Report"),
+    CUSTOM("Custom Days Accountability Report")
 }
 
 data class PdfReportOptions(
-    val period: PdfReportPeriod = PdfReportPeriod.MONTHLY,
+    val period: PdfReportPeriod = PdfReportPeriod.WEEKLY,
     val includeTimeBlocks: Boolean = true,
     val includeTasks: Boolean = true,
     val includeActivities: Boolean = true,
     val includeBadActivities: Boolean = false,
-    val includeScreenTime: Boolean = true
+    val includeScreenTime: Boolean = true,
+    val customStartDateKey: String? = null,
+    val customEndDateKey: String? = null
 )
 
 data class PdfReportPayload(
@@ -37,10 +41,14 @@ data class PdfReportPayload(
     val streakCurrent: Int,
     val streakLongest: Int,
     val timeBlockLines: List<String>,
+    val notDoneTimeBlockLines: List<String> = emptyList(),
     val taskLines: List<String>,
+    val notDoneTaskLines: List<String> = emptyList(),
     val activityLines: List<String>,
+    val notDoneActivityLines: List<String> = emptyList(),
     val badActivityLines: List<String>,
-    val screenTimeLines: List<String>
+    val screenTimeLines: List<String>,
+    val dailyScreenTimeLines: List<String> = emptyList()
 )
 
 /**
@@ -173,41 +181,54 @@ object PdfReportExporter {
                 y += 8f
             }
 
-            if (options.includeTimeBlocks) {
-                drawSection(
-                    "Time Blocks (${payload.timeBlockLines.size})",
-                    payload.timeBlockLines,
-                    "No logged time blocks in this period."
-                )
-            }
-            if (options.includeTasks) {
-                drawSection(
-                    "Tasks (${payload.taskLines.size})",
-                    payload.taskLines,
-                    "No tasks logged in this period."
-                )
-            }
-            if (options.includeActivities) {
-                drawSection(
-                    "Activities (${payload.activityLines.size})",
-                    payload.activityLines,
-                    "No activities logged in this period."
-                )
-            }
+            // Every report renders Time Blocks, Tasks, Activities (Done + Not Completed) & Daily Screen Time
+            drawSection(
+                "Time Blocks • Completed & Logged (${payload.timeBlockLines.size})",
+                payload.timeBlockLines,
+                "No completed time blocks in this period."
+            )
+            drawSection(
+                "Time Blocks • Not Completed / Skipped (${payload.notDoneTimeBlockLines.size})",
+                payload.notDoneTimeBlockLines,
+                "All scheduled time blocks were completed in this period."
+            )
+            drawSection(
+                "Tasks • Completed (${payload.taskLines.size})",
+                payload.taskLines,
+                "No completed tasks in this period."
+            )
+            drawSection(
+                "Tasks • Not Completed (${payload.notDoneTaskLines.size})",
+                payload.notDoneTaskLines,
+                "No incomplete tasks pending."
+            )
+            drawSection(
+                "Activities • Progress & Completed (${payload.activityLines.size})",
+                payload.activityLines,
+                "No activity progress logged in this period."
+            )
+            drawSection(
+                "Activities • Still Not Completed (${payload.notDoneActivityLines.size})",
+                payload.notDoneActivityLines,
+                "All activity goals hit."
+            )
             if (options.includeBadActivities) {
                 drawSection(
                     "Private Habits Accountability (${payload.badActivityLines.size})",
                     payload.badActivityLines,
-                    "No private habit logs in this period."
+                    "No private habit logs matching selection in this period."
                 )
             }
-            if (options.includeScreenTime) {
-                drawSection(
-                    "Screen Time & Blocked Apps",
-                    payload.screenTimeLines,
-                    "No screen time records captured."
-                )
-            }
+            drawSection(
+                "Most Consumed Apps & Peak Usage Times (${payload.screenTimeLines.size})",
+                payload.screenTimeLines,
+                "No screen time usage recorded."
+            )
+            drawSection(
+                "Day-by-Day Screen Time & App Usage Times (${payload.dailyScreenTimeLines.size} day(s))",
+                payload.dailyScreenTimeLines,
+                "No per-day screen time breakdown available for this range."
+            )
 
             canvas.drawText(
                 "KoorVaal Accountability Report • Page $pageNumber",
@@ -218,7 +239,12 @@ object PdfReportExporter {
             doc.finishPage(page)
 
             val outDir = File(context.cacheDir, "shared").apply { mkdirs() }
-            val prefix = if (options.period == PdfReportPeriod.MONTHLY) "monthly" else "yearly"
+            val prefix = when (options.period) {
+                PdfReportPeriod.WEEKLY -> "weekly"
+                PdfReportPeriod.MONTHLY -> "monthly"
+                PdfReportPeriod.YEARLY -> "yearly"
+                PdfReportPeriod.CUSTOM -> "custom"
+            }
             val outFile = File(outDir, "koorvaal_${prefix}_report_${System.currentTimeMillis()}.pdf")
             FileOutputStream(outFile).use { fos -> doc.writeTo(fos) }
             doc.close()

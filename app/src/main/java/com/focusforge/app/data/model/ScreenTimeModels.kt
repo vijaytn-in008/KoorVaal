@@ -18,7 +18,8 @@ data class AppUsageStat(
     val totalTimeForegroundMillis: Long,
     val categoryMedium: AppCategoryMedium,
     val sessionCount: Int = 0,
-    val usageWindows: List<String> = emptyList()
+    val usageWindows: List<String> = emptyList(),
+    val peakHourWindow: String = ""
 ) {
     val totalMinutes: Int
         get() = (totalTimeForegroundMillis / (1000 * 60)).toInt()

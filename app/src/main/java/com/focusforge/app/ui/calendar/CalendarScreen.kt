@@ -3,6 +3,7 @@ package com.focusforge.app.ui.calendar
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -12,11 +13,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +30,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -98,6 +103,7 @@ import com.focusforge.app.data.local.entity.BlockAttendance
 import com.focusforge.app.data.local.entity.TaskEntity
 import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.local.entity.TaskStatus
+import com.focusforge.app.data.repository.BadHabitTriggerStorage
 import com.focusforge.app.data.repository.TaskGroupPriorityStorage
 import com.focusforge.app.scheduling.ActivityProgressCalculator
 import com.focusforge.app.scheduling.PendingAttendancePrompt
@@ -1629,6 +1635,12 @@ private fun TaskRowCard(
     val currentOnDragEnd by rememberUpdatedState(onDragEnd)
     val currentDragEnabled by rememberUpdatedState(dragEnabled)
 
+    val stripeColor = when {
+        isDone -> Emerald500
+        isOverdue -> Rose600
+        else -> priorityColor
+    }
+
     ForgeCard(
         onClick = onEdit,
         modifier = Modifier
@@ -1656,158 +1668,115 @@ private fun TaskRowCard(
         borderColor = when {
             isDragging -> MaterialTheme.colorScheme.primary
             isDone -> Emerald500.copy(alpha = 0.35f)
-            isOverdue -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-            priority == TaskPriority.DO_NOW -> MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
-            isDueToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            isOverdue -> Rose600.copy(alpha = 0.55f)
+            priority == TaskPriority.DO_NOW -> Rose600.copy(alpha = 0.42f)
+            isDueToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.52f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
         }
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .height(IntrinsicSize.Min)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // Left accent stripe for instant visual status & priority scan
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(stripeColor.copy(alpha = if (isDone) 0.55f else 0.9f))
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = onTick,
-                    modifier = Modifier.size(34.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
-                        contentDescription = "Toggle task",
-                        tint = if (isDone) Emerald500 else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    // Vertically centered checkbox
+                    IconButton(
+                        onClick = onTick,
+                        modifier = Modifier.size(32.dp)
                     ) {
-                        Surface(
-                            onClick = onAdvancePriority,
-                            shape = RoundedCornerShape(999.dp),
-                            color = priorityColor.copy(alpha = 0.16f)
+                        Icon(
+                            imageVector = if (isDone) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
+                            contentDescription = "Toggle task",
+                            tint = if (isDone) Emerald500 else stripeColor,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+
+                    // Clean 2-tier content: Title first, compact pills second
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = task.title,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDone) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.onSurface,
+                            textDecoration = if (isDone) TextDecoration.LineThrough else null,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = priority.numberedLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = priorityColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (task.groupName.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                                onClick = onAdvancePriority,
+                                shape = RoundedCornerShape(6.dp),
+                                color = priorityColor.copy(alpha = 0.14f)
                             ) {
                                 Text(
-                                    text = "${if (explicitGroupNumber != null) "#$explicitGroupNumber " else ""}${task.groupName}",
+                                    text = priority.numberedLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    fontWeight = FontWeight.Bold,
+                                    color = priorityColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                        } else if (task.dueDate == null && !task.isRecurring && !task.isSomeday) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Indigo500.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "Inbox",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Indigo500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        if (recDays.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Emerald500.copy(alpha = 0.14f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            if (task.groupName.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                                 ) {
-                                    Icon(Icons.Default.Loop, contentDescription = null, tint = Emerald500, modifier = Modifier.size(11.dp))
                                     Text(
-                                        text = recDays.sorted().joinToString(",") { CalendarViewModel.isoDayShortName(it).take(2) },
+                                        text = "${if (explicitGroupNumber != null) "#$explicitGroupNumber " else ""}${task.groupName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else if (task.dueDate == null && !task.isRecurring && !task.isSomeday) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Indigo500.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = "Inbox",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Emerald500
+                                        color = Indigo500,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
-                        }
-                        if (task.isSomeday) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text(
-                                    text = "Someday",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        tags.forEach { tag ->
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Amber500.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = "#$tag",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Amber500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        if (task.checkInCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Emerald500.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = "${task.checkInCount}x step",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Emerald500,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        text = task.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        textDecoration = if (isDone) TextDecoration.LineThrough else null
-                    )
-                    if (task.dueDate != null || task.status != TaskStatus.OPEN.name) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (task.dueDate != null) {
                                 Surface(
-                                    shape = RoundedCornerShape(999.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = when {
-                                        isOverdue -> MaterialTheme.colorScheme.errorContainer
-                                        isDueToday -> MaterialTheme.colorScheme.primaryContainer
-                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                        isOverdue -> Rose600.copy(alpha = 0.14f)
+                                        isDueToday -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                                     }
                                 ) {
                                     Text(
@@ -1819,76 +1788,131 @@ private fun TaskRowCard(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = when {
-                                            isOverdue -> MaterialTheme.colorScheme.error
+                                            isOverdue -> Rose600
                                             isDueToday -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
-                            if (task.status != TaskStatus.OPEN.name) {
-                                Text(
-                                    text = if (isDone) "DONE" else task.status,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isDone) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant
+                            if (recDays.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Emerald500.copy(alpha = 0.12f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Default.Loop, contentDescription = null, tint = Emerald500, modifier = Modifier.size(10.dp))
+                                        Text(
+                                            text = recDays.sorted().joinToString(",") { CalendarViewModel.isoDayShortName(it).take(2) },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Emerald500
+                                        )
+                                    }
+                                }
+                            }
+                            if (task.isSomeday) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text(
+                                        text = "Someday",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            tags.forEach { tag ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Amber500.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "#$tag",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Amber500,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (task.checkInCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Emerald500.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${task.checkInCount}x step",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Emerald500,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(0.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                            Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(15.dp))
+                        }
+                        IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                            Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(15.dp))
+                        }
+                        if (dragEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .pointerInput(itemKey) {
+                                        detectDragGestures(
+                                            onDragStart = { currentOnDragStart() },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                currentOnDragDelta(dragAmount.y)
+                                            },
+                                            onDragEnd = { currentOnDragEnd() },
+                                            onDragCancel = { currentOnDragEnd() }
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = "Drag to reorder task",
+                                    tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(30.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Default.Edit, contentDescription = "Edit task", modifier = Modifier.size(16.dp))
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-                        Icon(androidx.compose.material.icons.Icons.Default.DeleteOutline, contentDescription = "Delete task", modifier = Modifier.size(16.dp))
-                    }
-                    if (dragEnabled) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .pointerInput(itemKey) {
-                                    detectDragGestures(
-                                        onDragStart = { currentOnDragStart() },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            currentOnDragDelta(dragAmount.y)
-                                        },
-                                        onDragEnd = { currentOnDragEnd() },
-                                        onDragCancel = { currentOnDragEnd() }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DragIndicator,
-                                contentDescription = "Drag to reorder task",
-                                tint = if (isDragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
 
-            if (!isDone) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 42.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ForgeActionPill(
-                        text = "+1 Step",
-                        isPrimary = false,
-                        accentColor = Emerald500,
-                        onClick = onLogStep
-                    )
-                    ForgeActionPill(
-                        text = "▶ Start Focus",
-                        isPrimary = true,
-                        accentColor = priorityColor,
-                        onClick = onStartFocus
-                    )
+                if (!isDone) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 42.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ForgeActionPill(
+                            text = "+1 Step",
+                            isPrimary = false,
+                            accentColor = Emerald500,
+                            onClick = onLogStep
+                        )
+                        ForgeActionPill(
+                            text = "▶ Start Focus",
+                            isPrimary = true,
+                            accentColor = stripeColor,
+                            onClick = onStartFocus
+                        )
+                    }
                 }
             }
         }
@@ -2446,6 +2470,7 @@ private fun ActivitiesListView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PrivateHabitVaultDialog(
     badItems: List<ActivityProgressItem>,
@@ -2463,7 +2488,8 @@ private fun PrivateHabitVaultDialog(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val context = androidx.compose.ui.platform.LocalContext.current
     var cravingHelpActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
-    var makeInvisibleActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
+    var triggerFinderActivity by remember { mutableStateOf<com.focusforge.app.data.local.entity.ActivityEntity?>(null) }
+    var triggerRefreshVersion by remember { mutableIntStateOf(0) }
 
     val todaySlipsTotal = badItems.sumOf { it.weeklyProgress }
     val todayResistedTotal = badItems.sumOf { it.resistedCount }
@@ -2601,7 +2627,7 @@ private fun PrivateHabitVaultDialog(
                                     }
                                 }
 
-                                // Yesterday's log reflection + cue invisibility action
+                                // Yesterday's log reflection + trigger profile summary
                                 item.yesterdayProgress?.let { ySlips ->
                                     val yGood = item.yesterdayGoalMet == true && ySlips == 0
                                     Surface(
@@ -2632,15 +2658,26 @@ private fun PrivateHabitVaultDialog(
                                             )
                                             Text(
                                                 text = if (yGood) {
-                                                    "Strong win yesterday! Keep the trigger invisible and protect the streak today."
+                                                    "Strong win yesterday! Spot your cues early and protect the streak today."
                                                 } else {
-                                                    "Slip happened yesterday — don't rely on willpower alone. Hide the cue & add friction now."
+                                                    "Slip happened yesterday — map the craving, cue, and mental/situational conditions below."
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
+                                }
+                                val savedTriggerPlan = remember(act.id, triggerRefreshVersion) {
+                                    BadHabitTriggerStorage.load(context, act.id)
+                                }
+                                val triggerSummary = savedTriggerPlan.summaryText()
+                                if (triggerSummary.isNotBlank()) {
+                                    Text(
+                                        text = triggerSummary,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Indigo500
+                                    )
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2656,7 +2693,10 @@ private fun PrivateHabitVaultDialog(
                                     )
                                     ForgeButton(
                                         text = "Resisted (+1)",
-                                        onClick = { onLogResisted(act) },
+                                        onClick = {
+                                            BadHabitTriggerStorage.recordOccurrence(context, act.id, "Resisted")
+                                            onLogResisted(act)
+                                        },
                                         style = ForgeButtonStyle.PRIMARY,
                                         accentColor = Emerald500,
                                         modifier = Modifier.weight(1f)
@@ -2664,7 +2704,10 @@ private fun PrivateHabitVaultDialog(
                                 }
                                 ForgeButton(
                                     text = "Log Slip (+1)",
-                                    onClick = { onLogSlip(act) },
+                                    onClick = {
+                                        BadHabitTriggerStorage.recordOccurrence(context, act.id, "Slip")
+                                        onLogSlip(act)
+                                    },
                                     style = ForgeButtonStyle.SECONDARY,
                                     accentColor = MaterialTheme.colorScheme.error,
                                     modifier = Modifier.fillMaxWidth()
@@ -2699,13 +2742,13 @@ private fun PrivateHabitVaultDialog(
                                     }
                                 }
                                 ForgeActionPill(
-                                    text = "Make Action Invisible • Hide Cue & Block Apps",
-                                    onClick = { makeInvisibleActivity = act },
+                                    text = "Craving, Cue & Conditions Finder",
+                                    onClick = { triggerFinderActivity = act },
                                     accentColor = if (item.yesterdayGoalMet == false) MaterialTheme.colorScheme.error else Indigo500,
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 ForgeActionPill(
-                                    text = "Break Craving • Ride the urge",
+                                    text = "Log Urge Check-In • Track State Now",
                                     onClick = { cravingHelpActivity = act },
                                     accentColor = Emerald500,
                                     modifier = Modifier.fillMaxWidth()
@@ -2733,34 +2776,55 @@ private fun PrivateHabitVaultDialog(
     )
 
     cravingHelpActivity?.let { targetAct ->
+        val existingPlan = remember(targetAct.id, triggerRefreshVersion) {
+            BadHabitTriggerStorage.load(context, targetAct.id)
+        }
+        var liveConditions by remember(targetAct.id) { mutableStateOf(existingPlan.conditions) }
+        var liveMentalStates by remember(targetAct.id) { mutableStateOf(existingPlan.mentalStates) }
         ForgeDialogContainer(
             onDismissRequest = { cravingHelpActivity = null },
-            title = "Break the Craving • ${targetAct.name}",
+            title = "Urge Check-In • ${targetAct.name}",
+            subtitle = "Log what is happening right now (feeds future AI trigger insights)",
             accentColor = Emerald500,
             content = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Identity Shift: You are not someone controlled by ${targetAct.name}. Every urge you ride out weakens the habit loop.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = adaptiveAccentTextColor(Emerald500, isDark)
-                    )
-                    Text(
-                        text = "Long-Term Cost: One quick slip feels harmless now, but repeating it drains your focus, energy, and self-trust over months and years.",
+                        text = "You are not controlled by ${targetAct.name}. Pause for 3 slow breaths, spot the condition & mental state below, and choose how to respond.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = "Pause for 3 slow breaths, drink water, or switch to a 15m Deep Focus block.",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Text("Right-Now Conditions", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Alone", "Late Night", "Bedroom / Bed", "With Phone in Hand", "After Hard Task").forEach { cond ->
+                            val sel = cond in liveConditions
+                            FilterChip(
+                                selected = sel,
+                                onClick = { liveConditions = if (sel) liveConditions - cond else liveConditions + cond },
+                                label = { Text(cond, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Text("Mental State Right Now", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf("Stressed", "Bored", "Lonely", "Tired / Exhausted", "Anxious", "Overwhelmed").forEach { st ->
+                            val sel = st in liveMentalStates
+                            FilterChip(
+                                selected = sel,
+                                onClick = { liveMentalStates = if (sel) liveMentalStates - st else liveMentalStates + st },
+                                label = { Text(st, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
                 }
             },
             actions = {
                 ForgeButton(
                     text = "Log Slip",
                     onClick = {
+                        val updated = existingPlan.copy(conditions = liveConditions, mentalStates = liveMentalStates)
+                        BadHabitTriggerStorage.save(context, targetAct.id, updated)
+                        BadHabitTriggerStorage.recordOccurrence(context, targetAct.id, "Slip", updated)
+                        triggerRefreshVersion++
                         onLogSlip(targetAct)
                         cravingHelpActivity = null
                     },
@@ -2771,6 +2835,10 @@ private fun PrivateHabitVaultDialog(
                 ForgeButton(
                     text = "Resisted ✓",
                     onClick = {
+                        val updated = existingPlan.copy(conditions = liveConditions, mentalStates = liveMentalStates)
+                        BadHabitTriggerStorage.save(context, targetAct.id, updated)
+                        BadHabitTriggerStorage.recordOccurrence(context, targetAct.id, "Resisted", updated)
+                        triggerRefreshVersion++
                         onLogResisted(targetAct)
                         cravingHelpActivity = null
                     },
@@ -2781,18 +2849,134 @@ private fun PrivateHabitVaultDialog(
         )
     }
 
-    makeInvisibleActivity?.let { targetAct ->
+    triggerFinderActivity?.let { targetAct ->
         var plan by remember(targetAct.id) {
-            mutableStateOf(com.focusforge.app.data.repository.BadHabitInvisibleStorage.load(context, targetAct.id))
+            mutableStateOf(BadHabitTriggerStorage.load(context, targetAct.id))
+        }
+        val occurrences = remember(targetAct.id, triggerRefreshVersion) {
+            BadHabitTriggerStorage.loadOccurrences(context, targetAct.id)
         }
         ForgeDialogContainer(
-            onDismissRequest = { makeInvisibleActivity = null },
-            title = "Make It Invisible • ${targetAct.name}",
-            subtitle = "1st Law of Breaking Bad Habits: remove the cue so willpower isn't needed",
+            onDismissRequest = { triggerFinderActivity = null },
+            title = "Craving, Cue & Conditions • ${targetAct.name}",
+            subtitle = "Map what drives urges — saved data will power AI trigger analysis soon",
             accentColor = Indigo500,
             content = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.focusforge.app.data.repository.BadHabitInvisibleStorage.defaultSteps.forEach { (stepId, stepLabel) ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "1. What Craving / Reward is behind it?",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BadHabitTriggerStorage.cravingPresets.forEach { crav ->
+                            FilterChip(
+                                selected = plan.craving.equals(crav, ignoreCase = true),
+                                onClick = { plan = plan.copy(craving = if (plan.craving.equals(crav, true)) "" else crav) },
+                                label = { Text(crav, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plan.craving,
+                        onValueChange = { v -> plan = plan.copy(craving = v) },
+                        label = { Text("Craving (or type your own)") },
+                        placeholder = { Text("e.g., Escape stress, instant dopamine") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = "2. Trigger Cue (When / Where / What starts it?)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BadHabitTriggerStorage.cuePresets.forEach { cue ->
+                            FilterChip(
+                                selected = plan.cueTrigger.equals(cue, ignoreCase = true),
+                                onClick = { plan = plan.copy(cueTrigger = if (plan.cueTrigger.equals(cue, true)) "" else cue) },
+                                label = { Text(cue, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plan.cueTrigger,
+                        onValueChange = { v -> plan = plan.copy(cueTrigger = v) },
+                        label = { Text("Trigger cue") },
+                        placeholder = { Text("e.g., Checking phone right after work") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = "3. Conditions (e.g., Alone, Late Night, In Bed)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BadHabitTriggerStorage.conditionPresets.forEach { cond ->
+                            val sel = cond in plan.conditions
+                            FilterChip(
+                                selected = sel,
+                                onClick = {
+                                    val next = if (sel) plan.conditions - cond else plan.conditions + cond
+                                    plan = plan.copy(conditions = next)
+                                },
+                                label = { Text(cond, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plan.customCondition,
+                        onValueChange = { v -> plan = plan.copy(customCondition = v) },
+                        label = { Text("Other condition (optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = "4. Mental States (What were you feeling?)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BadHabitTriggerStorage.mentalStatePresets.forEach { state ->
+                            val sel = state in plan.mentalStates
+                            FilterChip(
+                                selected = sel,
+                                onClick = {
+                                    val next = if (sel) plan.mentalStates - state else plan.mentalStates + state
+                                    plan = plan.copy(mentalStates = next)
+                                },
+                                label = { Text(state, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = plan.customMentalState,
+                        onValueChange = { v -> plan = plan.copy(customMentalState = v) },
+                        label = { Text("Other mental state (optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text(
+                        text = "5. Friction & Replacement Plan",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    BadHabitTriggerStorage.frictionSteps.forEach { (stepId, stepLabel) ->
                         val checked = stepId in plan.checkedSteps
                         Row(
                             modifier = Modifier
@@ -2800,7 +2984,6 @@ private fun PrivateHabitVaultDialog(
                                 .clickable {
                                     val nextSteps = if (checked) plan.checkedSteps - stepId else plan.checkedSteps + stepId
                                     plan = plan.copy(checkedSteps = nextSteps)
-                                    com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
                                 },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2809,7 +2992,7 @@ private fun PrivateHabitVaultDialog(
                                 imageVector = if (checked) Icons.Default.CheckBox else Icons.Default.CheckBoxOutlineBlank,
                                 contentDescription = null,
                                 tint = if (checked) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = stepLabel,
@@ -2819,30 +3002,36 @@ private fun PrivateHabitVaultDialog(
                         }
                     }
                     OutlinedTextField(
-                        value = plan.cueTrigger,
-                        onValueChange = { v -> plan = plan.copy(cueTrigger = v) },
-                        label = { Text("What triggers this urge? (time, mood, app)") },
-                        placeholder = { Text("e.g., Late night scrolling in bed, boredom") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
                         value = plan.ifThenReplacement,
                         onValueChange = { v -> plan = plan.copy(ifThenReplacement = v) },
-                        label = { Text("If-Then Replacement Plan") },
-                        placeholder = { Text("e.g., When triggered, put phone outside & read 2 pages") },
+                        label = { Text("Healthy If-Then Replacement") },
+                        placeholder = { Text("e.g., When stressed & alone, walk 5 mins or drink water") },
                         singleLine = false,
                         maxLines = 2,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (occurrences.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Indigo500.copy(alpha = 0.10f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Captured ${occurrences.size} urge snapshot(s) with conditions & mental states — ready for Phase 5 AI pattern insights.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Indigo500,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
                     ForgeActionPill(
                         text = "Block Trigger Apps in Activity Rules →",
                         accentColor = MaterialTheme.colorScheme.error,
                         onClick = {
-                            com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
-                            makeInvisibleActivity = null
+                            BadHabitTriggerStorage.save(context, targetAct.id, plan)
+                            triggerRefreshVersion++
+                            triggerFinderActivity = null
                             onEditActivity(targetAct)
                         }
                     )
@@ -2850,10 +3039,11 @@ private fun PrivateHabitVaultDialog(
             },
             actions = {
                 ForgeButton(
-                    text = "Save Invisible Plan",
+                    text = "Save Trigger Profile",
                     onClick = {
-                        com.focusforge.app.data.repository.BadHabitInvisibleStorage.save(context, targetAct.id, plan)
-                        makeInvisibleActivity = null
+                        BadHabitTriggerStorage.save(context, targetAct.id, plan)
+                        triggerRefreshVersion++
+                        triggerFinderActivity = null
                     },
                     accentColor = Indigo500,
                     modifier = Modifier.fillMaxWidth()

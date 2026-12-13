@@ -80,7 +80,9 @@ data class BadActivityShareItem(
     val cleanDaysToday: Int = 0,
     val totalSlips: Int,
     val totalResisted: Int,
-    val totalCleanDays: Int = 0
+    val totalCleanDays: Int = 0,
+    val regularIsoDays: Set<Int> = emptySet(),
+    val regularDaysLabel: String = ""
 )
 
 data class HomeUiState(
@@ -440,6 +442,7 @@ class HomeViewModel @Inject constructor(
             !it.deleted && !it.archived && it.goalType == ActivityGoalType.AVOID_ZERO.name
         }.map { act ->
             val (pStart, pEnd, _) = ActivityProgressCalculator.periodBounds(act.goalType, nowMs)
+            val regDays = com.focusforge.app.scheduling.BadHabitReportAnalyzer.regularOccurrenceIsoDays(activityLogs, act.id)
             BadActivityShareItem(
                 id = act.id,
                 name = act.name,
@@ -448,7 +451,11 @@ class HomeViewModel @Inject constructor(
                 cleanDaysToday = ActivityProgressCalculator.computeCleanDayCount(act, activityLogs, pStart, pEnd),
                 totalSlips = ActivityProgressCalculator.computeTotalSlips(act, activityLogs),
                 totalResisted = ActivityProgressCalculator.computeTotalResisted(act, activityLogs),
-                totalCleanDays = ActivityProgressCalculator.computeTotalCleanDays(act, activityLogs)
+                totalCleanDays = ActivityProgressCalculator.computeTotalCleanDays(act, activityLogs),
+                regularIsoDays = regDays,
+                regularDaysLabel = if (regDays.isNotEmpty()) {
+                    com.focusforge.app.scheduling.BadHabitReportAnalyzer.formatWeekdays(regDays)
+                } else ""
             )
         }
 
@@ -730,7 +737,8 @@ class HomeViewModel @Inject constructor(
 
     fun exportAccountabilityPdf(
         options: PdfReportOptions,
-        selectedBadIds: Set<Long>
+        selectedBadIds: Set<Long>,
+        selectedWeekdayFilter: Set<Int> = emptySet()
     ) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -738,16 +746,27 @@ class HomeViewModel @Inject constructor(
             val currentYear = cal.get(Calendar.YEAR)
             val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-            val (startKey, endKey, periodLabel) = if (options.period == PdfReportPeriod.MONTHLY) {
-                val monthCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
-                val s = dateFmt.format(monthCal.time)
-                val label = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(monthCal.time)
-                s to dateFmt.format(Date(now)) to label
-            } else {
-                val s = "$currentYear-01-01"
-                val e = "$currentYear-12-31"
-                s to e to "$currentYear (Full Year)"
-            }.let { Triple(it.first.first, it.first.second, it.second) }
+            val (startKey, endKey, periodLabel) = when (options.period) {
+                PdfReportPeriod.WEEKLY -> com.focusforge.app.scheduling.BadHabitReportAnalyzer.weeklyBounds(now)
+                PdfReportPeriod.MONTHLY -> {
+                    val monthCal = (cal.clone() as Calendar).apply { set(Calendar.DAY_OF_MONTH, 1) }
+                    val s = dateFmt.format(monthCal.time)
+                    val label = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(monthCal.time)
+                    Triple(s, dateFmt.format(Date(now)), label)
+                }
+                PdfReportPeriod.YEARLY -> {
+                    Triple("$currentYear-01-01", "$currentYear-12-31", "$currentYear (Full Year)")
+                }
+                PdfReportPeriod.CUSTOM -> {
+                    val todayStr = dateFmt.format(Date(now))
+                    val s = options.customStartDateKey?.takeIf { it.isNotBlank() } ?: todayStr
+                    val e = options.customEndDateKey?.takeIf { it.isNotBlank() } ?: s
+                    val orderedStart = minOf(s, e)
+                    val orderedEnd = maxOf(s, e)
+                    val label = if (orderedStart == orderedEnd) orderedStart else "$orderedStart to $orderedEnd"
+                    Triple(orderedStart, orderedEnd, label)
+                }
+            }
 
             val allSessions = sessionRepository.getAllSessions().first().filter {
                 val dk = dateFmt.format(Date(it.startTime))
@@ -757,70 +776,215 @@ class HomeViewModel @Inject constructor(
             val deepMin = allSessions.filter { it.type == SessionType.DEEP }.sumOf { it.durationMin }
             val shallowMin = (totalMin - deepMin).coerceAtLeast(0)
 
-            val allBlocks = timeBlockDao.getAllBlocks().first().filter { !it.deleted }.associateBy { it.id }
+            val allBlocks = timeBlockDao.getAllBlocks().first().filter { !it.deleted }
+            val blocksById = allBlocks.associateBy { it.id }
             val runs = blockRunDao.getRunsInDateRange(startKey, endKey).first().filter { !it.deleted }
             val blockLines = runs.groupBy { it.blockId }.entries.mapNotNull { (blkId, blkRuns) ->
-                val blk = allBlocks[blkId] ?: return@mapNotNull null
+                val blk = blocksById[blkId] ?: return@mapNotNull null
                 val done = blkRuns.count { it.attendance == BlockAttendance.ATTENDED.name || it.endedAt != null }
                 val partial = blkRuns.count { it.attendance == BlockAttendance.PARTLY.name }
-                "${blk.name}: $done done, $partial partial (${blkRuns.size} logs)"
+                val skipped = blkRuns.count { it.attendance == BlockAttendance.NOT_ATTENDED.name }
+                if (done == 0 && partial == 0) return@mapNotNull null
+                val doneDays = blkRuns.filter { it.attendance == BlockAttendance.ATTENDED.name || it.endedAt != null }
+                    .map { it.date.takeLast(5) }.distinct().takeLast(6).joinToString(", ")
+                val dayNote = if (doneDays.isNotEmpty()) " • Dates: $doneDays" else ""
+                "${blk.name}: $done done, $partial partial, $skipped skipped$dayNote"
             }
 
-            val tasks = taskDao.getAllTasks().first().filter { !it.deleted }.filter { t ->
+            // Compute Time Blocks that were still NOT completed or skipped across recent/selected days up to today
+            val todayKey = dateFmt.format(Date(now))
+            val effectiveEndForPending = minOf(endKey, todayKey)
+            val notDoneTimeBlockDates = mutableMapOf<String, MutableList<String>>()
+            if (startKey <= effectiveEndForPending) {
+                val parsedStart = try { dateFmt.parse(startKey)?.time } catch (_: Exception) { null }
+                val parsedEnd = try { dateFmt.parse(effectiveEndForPending)?.time } catch (_: Exception) { null }
+                if (parsedStart != null && parsedEnd != null && parsedEnd >= parsedStart) {
+                    val scanCal = Calendar.getInstance().apply { timeInMillis = parsedStart }
+                    val scanKeys = mutableListOf<String>()
+                    while (scanCal.timeInMillis <= parsedEnd) {
+                        scanKeys.add(dateFmt.format(scanCal.time))
+                        scanCal.add(Calendar.DAY_OF_YEAR, 1)
+                    }
+                    // Scan up to the most recent 31 days in range so yearly exports remain fast
+                    scanKeys.takeLast(31).forEach { dk ->
+                        val iso = com.focusforge.app.scheduling.DayTimelineAggregator.isoDayFromDateKey(dk)
+                        val scheduledSegs = OccurrenceEngine().segmentsForDay(allBlocks.filter { it.isEnabled }, iso, dk)
+                        val dayRunsByBlk = runs.filter { it.date == dk }.associateBy { it.blockId }
+                        scheduledSegs.forEach { seg ->
+                            val run = dayRunsByBlk[seg.block.id]
+                            val isCompleted = run != null && (run.attendance == BlockAttendance.ATTENDED.name || run.endedAt != null)
+                            if (!isCompleted) {
+                                val reason = when {
+                                    com.focusforge.app.scheduling.SkippedBlockStorage.isSkippedOnDate(appContext, seg.block.id, dk) ||
+                                        run?.attendance == BlockAttendance.NOT_ATTENDED.name -> "Skipped"
+                                    run?.attendance == BlockAttendance.PARTLY.name -> "Partial"
+                                    else -> "Not completed"
+                                }
+                                notDoneTimeBlockDates.getOrPut(seg.block.name) { mutableListOf() }
+                                    .add("${dk.takeLast(5)} ($reason)")
+                            }
+                        }
+                    }
+                }
+            }
+            val notDoneTimeBlockLines = notDoneTimeBlockDates.entries.map { (name, items) ->
+                val shown = items.takeLast(6).joinToString(", ")
+                val extra = if (items.size > 6) " (+${items.size - 6} more)" else ""
+                "$name: $shown$extra"
+            }
+
+            val allTasksRaw = taskDao.getAllTasks().first().filter { !it.deleted }
+            val completedTasksInRange = allTasksRaw.filter { t ->
+                val isDone = t.status == TaskStatus.DONE.name
                 val doneDk = t.doneAt?.let { dateFmt.format(Date(it)) }
                 val logDk = t.lastLoggedAt?.let { dateFmt.format(Date(it)) }
-                (doneDk != null && doneDk in startKey..endKey) ||
+                isDone && ((doneDk != null && doneDk in startKey..endKey) ||
                     (logDk != null && logDk in startKey..endKey) ||
-                    (t.dueDate != null && t.dueDate in startKey..endKey)
+                    (t.dueDate != null && t.dueDate in startKey..endKey))
             }
-            val taskLines = tasks.map { t ->
+            val taskLines = completedTasksInRange.map { t ->
                 val stepTxt = if (t.checkInCount > 0) " • ${t.checkInCount} step(s)" else ""
-                "${t.title} (${t.status})$stepTxt"
+                val grpTxt = if (t.groupName.isNotBlank()) " [${t.groupName}]" else ""
+                val doneOn = t.doneAt?.let { " • Done ${dateFmt.format(Date(it))}" }.orEmpty()
+                "${t.title}$grpTxt$doneOn$stepTxt"
+            }
+
+            val notDoneTasksInRange = allTasksRaw.filter { t ->
+                val isOpen = t.status != TaskStatus.DONE.name
+                if (!isOpen) return@filter false
+                val dueInWindow = t.dueDate != null && t.dueDate <= endKey
+                val inboxOrRecurring = t.dueDate == null && !t.isSomeday
+                dueInWindow || inboxOrRecurring
+            }
+            val notDoneTaskLines = notDoneTasksInRange.map { t ->
+                val dueTxt = t.dueDate?.let { " • Due $it" } ?: " • Inbox"
+                val grpTxt = if (t.groupName.isNotBlank()) " [${t.groupName}]" else ""
+                "${t.title}$grpTxt$dueTxt (${t.status})"
             }
 
             val activities = activityDao.getActiveActivities().first().filter { !it.deleted && !it.archived }
-            val logs = activityDao.getAllLogs().first().filter { !it.deleted && it.date in startKey..endKey }
-            val actLines = activities
+            val allActivityLogsRaw = activityDao.getAllLogs().first().filter { !it.deleted }
+            val logs = allActivityLogsRaw.filter { it.date in startKey..endKey }
+            val actLines = mutableListOf<String>()
+            val notDoneActivityLines = mutableListOf<String>()
+            activities
                 .filter { it.goalType != ActivityGoalType.AVOID_ZERO.name }
-                .mapNotNull { act ->
+                .forEach { act ->
                     val matching = logs.filter { it.activityId == act.id && it.source != ActivityLogSource.RESISTED.name }
-                    if (matching.isEmpty()) return@mapNotNull null
-                    val totalVal = if (act.goalType.startsWith("MINUTES_")) {
-                        "${matching.sumOf { it.minutes ?: 0 }} min"
+                    val isMin = act.goalType.startsWith("MINUTES_")
+                    val totalProg = if (isMin) {
+                        matching.sumOf { it.minutes ?: 0 }
                     } else {
-                        "${matching.size} log(s)"
+                        matching.sumOf { it.count.coerceAtLeast(1) }
                     }
-                    "${act.name}: $totalVal across ${matching.map { it.date }.distinct().size} day(s)"
+                    val unit = if (isMin) "min" else act.nextSteps.trim().ifBlank { "rep(s)" }
+                    val goal = act.goalValue ?: 0
+                    val daysLogged = matching.map { it.date }.distinct().size
+
+                    if (totalProg > 0) {
+                        val goalTxt = if (goal > 0) " (goal: $goal $unit)" else ""
+                        val statusTag = if (goal > 0 && totalProg >= goal) " • Goal Met ✓" else ""
+                        actLines.add("${act.name}: $totalProg $unit across $daysLogged day(s)$goalTxt$statusTag")
+                    }
+                    if (totalProg == 0 || (goal > 0 && totalProg < goal)) {
+                        val remTxt = if (goal > 0) "${totalProg} out of $goal $unit" else "0 logged"
+                        notDoneActivityLines.add("${act.name}: $remTxt in this period")
+                    }
                 }
 
             val badLines = if (options.includeBadActivities) {
                 activities
-                    .filter { it.goalType == ActivityGoalType.AVOID_ZERO.name && (selectedBadIds.isEmpty() || it.id in selectedBadIds) }
+                    .filter { act ->
+                        if (act.goalType != ActivityGoalType.AVOID_ZERO.name) return@filter false
+                        val matchesId = selectedBadIds.isEmpty() || act.id in selectedBadIds
+                        val regDays = com.focusforge.app.scheduling.BadHabitReportAnalyzer.regularOccurrenceIsoDays(allActivityLogsRaw, act.id)
+                        val matchesDay = com.focusforge.app.scheduling.BadHabitReportAnalyzer.matchesSelectedWeekdays(regDays, selectedWeekdayFilter)
+                        matchesId && matchesDay
+                    }
                     .map { act ->
                         val matching = logs.filter { it.activityId == act.id }
                         val cleanDays = matching.count { it.source == ActivityLogSource.CLEAN_DAY.name }
                         val resisted = matching.count { it.source == ActivityLogSource.RESISTED.name }
                         val slips = matching.count { it.source != ActivityLogSource.RESISTED.name && it.source != ActivityLogSource.CLEAN_DAY.name }
-                        "${act.name}: $cleanDays clean day(s), $resisted resisted, $slips slip(s)"
+                        val regDays = com.focusforge.app.scheduling.BadHabitReportAnalyzer.regularOccurrenceIsoDays(allActivityLogsRaw, act.id)
+                        val regSuffix = if (regDays.isNotEmpty()) {
+                            " • Regular days: ${com.focusforge.app.scheduling.BadHabitReportAnalyzer.formatWeekdays(regDays)}"
+                        } else ""
+                        val triggerPlan = com.focusforge.app.data.repository.BadHabitTriggerStorage.load(appContext, act.id)
+                        val triggerSummary = triggerPlan.summaryText()
+                        val triggerSuffix = if (triggerSummary.isNotBlank()) " • $triggerSummary" else ""
+                        val dayTrace = matching
+                            .groupBy { it.date }
+                            .entries
+                            .sortedBy { it.key }
+                            .takeLast(7)
+                            .joinToString(", ") { (d, dayLogs) ->
+                                val iso = com.focusforge.app.scheduling.DayTimelineAggregator.isoDayFromDateKey(d)
+                                val wd = com.focusforge.app.scheduling.BadHabitReportAnalyzer.isoWeekdayLabel(iso)
+                                val hasSlip = dayLogs.any { it.source != ActivityLogSource.RESISTED.name && it.source != ActivityLogSource.CLEAN_DAY.name }
+                                val lbl = if (hasSlip) "Slip" else if (dayLogs.any { it.source == ActivityLogSource.RESISTED.name }) "Resisted" else "Clean"
+                                "$wd ${d.takeLast(5)}($lbl)"
+                            }
+                        val traceSuffix = if (dayTrace.isNotEmpty()) " | $dayTrace" else ""
+                        "${act.name}: $cleanDays clean, $resisted resisted, $slips slip(s)$regSuffix$triggerSuffix$traceSuffix"
                     }
             } else emptyList()
 
-            val screenSummary = try {
-                screenTimeRepository.getTodayScreenTimeSummary()
+            val dayScreenEntries = try {
+                screenTimeRepository.getDailySummariesInRange(startKey, effectiveEndForPending)
             } catch (_: Exception) {
-                null
+                emptyList()
             }
-            val screenLines = if (options.includeScreenTime && screenSummary != null) {
-                buildList {
-                    add("Today's Total Screen Time: ${TimeUtils.formatMinutesToDuration(screenSummary.totalScreenTimeMinutes)}")
-                    screenSummary.blockedAppDurations.take(5).forEach { blk ->
-                        add("Blocked App — ${blk.appName}: ${ShieldBlockDurationTracker.formatHoursMinutes(blk.blockedMillis)} (${blk.attemptCount} blocked opens)")
-                    }
-                    screenSummary.appUsageList.take(5).forEach { app ->
-                        add("App Used — ${app.appName}: ${TimeUtils.formatMinutesToDuration(app.totalMinutes)} (${app.sessionCount} opens)")
+
+            // Aggregate top consuming apps & their peak usage time across the selected days
+            val appTotalMillisMap = mutableMapOf<String, Long>()
+            val appNameMap = mutableMapOf<String, String>()
+            val appOpensMap = mutableMapOf<String, Int>()
+            val appPeakSlotsMap = mutableMapOf<String, MutableList<String>>()
+            dayScreenEntries.forEach { dayEntry ->
+                dayEntry.summary.appUsageList.forEach { app ->
+                    appTotalMillisMap[app.packageName] = (appTotalMillisMap[app.packageName] ?: 0L) + app.totalTimeForegroundMillis
+                    appNameMap[app.packageName] = app.appName
+                    appOpensMap[app.packageName] = (appOpensMap[app.packageName] ?: 0) + app.sessionCount
+                    if (app.peakHourWindow.isNotBlank()) {
+                        appPeakSlotsMap.getOrPut(app.packageName) { mutableListOf() }.add(app.peakHourWindow)
                     }
                 }
-            } else emptyList()
+            }
+            val topConsumedAppLines = appTotalMillisMap.entries
+                .sortedByDescending { it.value }
+                .take(8)
+                .mapIndexed { index, (pkg, totalMs) ->
+                    val mins = (totalMs / 60_000L).toInt()
+                    val opens = appOpensMap[pkg] ?: 0
+                    val mostFrequentHour = appPeakSlotsMap[pkg]?.groupingBy { it }?.eachCount()?.maxByOrNull { it.value }?.key.orEmpty()
+                    val peakTxt = if (mostFrequentHour.isNotBlank()) " • Used most around $mostFrequentHour" else ""
+                    "#${index + 1} ${appNameMap[pkg] ?: pkg}: ${TimeUtils.formatMinutesToDuration(mins)} ($opens opens)$peakTxt"
+                }
+
+            val dailyScreenTimeLines = dayScreenEntries.map { dayEntry ->
+                val sum = dayEntry.summary
+                val totalTxt = TimeUtils.formatMinutesToDuration(sum.totalScreenTimeMinutes)
+                val topApp = sum.topApp
+                val topTxt = if (topApp != null) {
+                    val windowsTxt = topApp.usageWindows.take(2).joinToString(", ")
+                    val peakTxt = when {
+                        topApp.peakHourWindow.isNotBlank() && windowsTxt.isNotBlank() ->
+                            " (most at ${topApp.peakHourWindow} • $windowsTxt)"
+                        topApp.peakHourWindow.isNotBlank() -> " (most at ${topApp.peakHourWindow})"
+                        windowsTxt.isNotBlank() -> " ($windowsTxt)"
+                        else -> ""
+                    }
+                    "Top: ${topApp.appName} ${TimeUtils.formatMinutesToDuration(topApp.totalMinutes)}$peakTxt"
+                } else {
+                    "No top app"
+                }
+                val blockedTop = sum.blockedAppDurations.maxByOrNull { it.blockedMillis }
+                val blkTxt = if (blockedTop != null && blockedTop.blockedMillis >= 60_000L) {
+                    " • Blocked ${blockedTop.appName}: ${ShieldBlockDurationTracker.formatHoursMinutes(blockedTop.blockedMillis)}"
+                } else ""
+                "${dayEntry.dayLabel} ${dayEntry.dateLabel}: $totalTxt • $topTxt$blkTxt"
+            }
 
             val curState = uiState.value
             val payload = PdfReportPayload(
@@ -832,10 +996,14 @@ class HomeViewModel @Inject constructor(
                 streakCurrent = curState.streakSummary.currentStreakDays,
                 streakLongest = curState.streakSummary.longestStreakDays,
                 timeBlockLines = blockLines,
+                notDoneTimeBlockLines = notDoneTimeBlockLines,
                 taskLines = taskLines,
+                notDoneTaskLines = notDoneTaskLines,
                 activityLines = actLines,
+                notDoneActivityLines = notDoneActivityLines,
                 badActivityLines = badLines,
-                screenTimeLines = screenLines
+                screenTimeLines = topConsumedAppLines,
+                dailyScreenTimeLines = dailyScreenTimeLines
             )
             PdfReportExporter.exportAndShare(appContext, options, payload)
         }

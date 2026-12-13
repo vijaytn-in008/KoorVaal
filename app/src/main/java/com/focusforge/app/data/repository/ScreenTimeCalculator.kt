@@ -181,6 +181,34 @@ object ScreenTimeCalculator {
     }
 
     /**
+     * Finds the hour-of-day (0..23) in which [intervals] accumulated the most foreground millis.
+     */
+    fun peakHourBucket(intervals: List<TimeInterval>, dayStartMillis: Long): Pair<Int, Long>? {
+        if (intervals.isEmpty()) return null
+        val hourTotals = LongArray(24)
+        for (iv in intervals) {
+            for (h in 0 until 24) {
+                val hStart = dayStartMillis + h * 3_600_000L
+                val hEnd = hStart + 3_600_000L
+                val overlapStart = max(iv.start, hStart)
+                val overlapEnd = min(iv.end, hEnd)
+                if (overlapEnd > overlapStart) {
+                    hourTotals[h] += (overlapEnd - overlapStart)
+                }
+            }
+        }
+        var bestHour = -1
+        var bestMs = 0L
+        for (h in 0 until 24) {
+            if (hourTotals[h] > bestMs) {
+                bestMs = hourTotals[h]
+                bestHour = h
+            }
+        }
+        return if (bestHour >= 0 && bestMs > 0L) bestHour to bestMs else null
+    }
+
+    /**
      * Fast single-package today foreground calculation used for enforcing per-app daily limits.
      */
     fun computePackageUsageMillis(

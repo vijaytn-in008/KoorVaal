@@ -1,3 +1,7 @@
+import java.io.File
+import java.util.Properties
+import org.gradle.api.GradleException
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -11,11 +15,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.koorvaal.app"
+        applicationId = "io.github.vijaytn_in008.koorvaal"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "1.5.8"
+        versionCode = 1
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -30,7 +34,25 @@ android {
         }
         create("full") {
             dimension = "distribution"
+            applicationIdSuffix = ".full"
         }
+    }
+
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.isFile) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+
+    fun resolveKeystoreFile(rawPath: String?): File? {
+        val trimmed = rawPath?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val expanded = if (trimmed.startsWith("~/")) {
+            System.getProperty("user.home") + trimmed.substring(1)
+        } else {
+            trimmed
+        }
+        return rootProject.file(expanded)
     }
 
     signingConfigs {
@@ -38,27 +60,41 @@ android {
             enableV1Signing = true
             enableV2Signing = true
             enableV3Signing = true
-            val keystorePath = System.getenv("FOCUSFORGE_KEYSTORE_PATH")
-                ?: project.findProperty("FOCUSFORGE_KEYSTORE_PATH") as? String
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("FOCUSFORGE_KEYSTORE_PASSWORD")
-                    ?: project.findProperty("FOCUSFORGE_KEYSTORE_PASSWORD") as? String
-                keyAlias = System.getenv("FOCUSFORGE_KEY_ALIAS")
-                    ?: project.findProperty("FOCUSFORGE_KEY_ALIAS") as? String
-                keyPassword = System.getenv("FOCUSFORGE_KEY_PASSWORD")
-                    ?: project.findProperty("FOCUSFORGE_KEY_PASSWORD") as? String
-            } else if (rootProject.file(".local/koorvaal-release.jks").exists()) {
-                storeFile = rootProject.file(".local/koorvaal-release.jks")
-                storePassword = "koorvaal2026"
-                keyAlias = "koorvaal"
-                keyPassword = "koorvaal2026"
-            } else {
-                val debugCfg = signingConfigs.getByName("debug")
-                storeFile = debugCfg.storeFile
-                storePassword = debugCfg.storePassword
-                keyAlias = debugCfg.keyAlias
-                keyPassword = debugCfg.keyPassword
+            if (keystorePropertiesFile.isFile) {
+                storeFile = resolveKeystoreFile(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")?.trim()
+                keyAlias = keystoreProperties.getProperty("keyAlias")?.trim()
+                keyPassword = keystoreProperties.getProperty("keyPassword")?.trim()
+            }
+        }
+    }
+
+    gradle.taskGraph.whenReady {
+        val runsReleaseBuild = allTasks.any { task ->
+            task.project == project &&
+                (task.name.contains("Release") || task.name.startsWith("bundle"))
+        }
+        if (runsReleaseBuild) {
+            if (!keystorePropertiesFile.isFile) {
+                throw GradleException(
+                    "Release signing failed: missing keystore.properties at ${keystorePropertiesFile.absolutePath}. " +
+                        "Copy keystore.properties.example to keystore.properties and configure your release keystore."
+                )
+            }
+            val requiredKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+            val missingKeys = requiredKeys.filter {
+                keystoreProperties.getProperty(it)?.trim().isNullOrEmpty()
+            }
+            if (missingKeys.isNotEmpty()) {
+                throw GradleException(
+                    "Release signing failed: keystore.properties is missing required key(s): ${missingKeys.joinToString(", ")}."
+                )
+            }
+            val resolvedStoreFile = resolveKeystoreFile(keystoreProperties.getProperty("storeFile"))
+            if (resolvedStoreFile == null || !resolvedStoreFile.isFile) {
+                throw GradleException(
+                    "Release signing failed: keystore file not found at ${resolvedStoreFile?.absolutePath ?: "(unset)"}."
+                )
             }
         }
     }

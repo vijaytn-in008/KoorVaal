@@ -10,9 +10,11 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -20,7 +22,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,28 +47,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.WorkOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -95,7 +98,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.focusforge.app.data.local.entity.ActivityGoalType
+import com.focusforge.app.data.local.entity.TaskPriority
 import com.focusforge.app.data.model.SessionType
+import com.focusforge.app.scheduling.BlockType
 import com.focusforge.app.service.TimerService
 import com.focusforge.app.service.TimerStatus
 import com.focusforge.app.ui.components.ForgeActionPill
@@ -107,9 +113,34 @@ import com.focusforge.app.ui.theme.Amber500
 import com.focusforge.app.ui.theme.Emerald500
 import com.focusforge.app.ui.theme.Emerald600
 
+data class OnboardingStarterPlan(
+    val includeTimeBlock: Boolean,
+    val timeBlockTitle: String,
+    val timeBlockDurationMinutes: Int,
+    val timeBlockTypeName: String,
+    val includeTask: Boolean,
+    val taskTitle: String,
+    val taskPriorityName: String,
+    val includeActivity: Boolean,
+    val activityName: String,
+    val activityGoalType: ActivityGoalType,
+    val activityGoalValue: Int,
+    val timerSubject: String,
+    val timerDurationMinutes: Int,
+    val selectedApps: List<FrequentAppSuggestion>
+)
+
 private data class OnboardingRoleOption(
     val title: String,
     val subtitle: String
+)
+
+private data class StarterRoleDefaults(
+    val blockTitle: String,
+    val taskTitle: String,
+    val activityName: String,
+    val activityGoalType: ActivityGoalType,
+    val activityGoalValue: Int
 )
 
 private val ROLE_OPTIONS = listOf(
@@ -120,25 +151,78 @@ private val ROLE_OPTIONS = listOf(
     OnboardingRoleOption("Discipline", "Habit building & distraction shield")
 )
 
-private val WORKING_CHIPS = listOf("Exam Prep", "App / Coding", "Thesis / Writing", "Work Project", "Daily Routine")
-private val GOAL_CHIPS = listOf("Beat phone distraction", "Deep focus blocks", "Build daily habits", "Better sleep & calm")
+private val GOAL_CHIPS = listOf(
+    "Beat phone distraction",
+    "Deep focus blocks",
+    "Build daily habits",
+    "Better sleep & calm"
+)
 
+private val BLOCK_DURATION_OPTIONS = listOf(2, 10, 15, 25, 45)
+private val TIMER_DURATION_OPTIONS = listOf(2, 5, 15, 25)
+private val ACTIVITY_MINUTES_OPTIONS = listOf(10, 15, 25, 30)
+private val ACTIVITY_TIMES_OPTIONS = listOf(1, 2, 3)
+
+private fun starterDefaultsForRole(role: String): StarterRoleDefaults {
+    return when (role) {
+        "Deep Builder" -> StarterRoleDefaults(
+            blockTitle = "Deep Build Sprint",
+            taskTitle = "Ship core milestone today",
+            activityName = "Focused Problem Solving",
+            activityGoalType = ActivityGoalType.MINUTES_PER_DAY,
+            activityGoalValue = 25
+        )
+        "Creator" -> StarterRoleDefaults(
+            blockTitle = "Creative Flow Session",
+            taskTitle = "Draft today's creative piece",
+            activityName = "Daily Writing",
+            activityGoalType = ActivityGoalType.MINUTES_PER_DAY,
+            activityGoalValue = 15
+        )
+        "Working Pro" -> StarterRoleDefaults(
+            blockTitle = "High-Impact Work Block",
+            taskTitle = "Finish top priority deliverable",
+            activityName = "Screen-Free Break Walk",
+            activityGoalType = ActivityGoalType.MINUTES_PER_DAY,
+            activityGoalValue = 15
+        )
+        "Discipline" -> StarterRoleDefaults(
+            blockTitle = "Daily Focus Anchor",
+            taskTitle = "Complete non-negotiable habit",
+            activityName = "Read 10 Pages",
+            activityGoalType = ActivityGoalType.TIMES_PER_DAY,
+            activityGoalValue = 1
+        )
+        else -> StarterRoleDefaults(
+            blockTitle = "Study Focus Block",
+            taskTitle = "Complete first study topic",
+            activityName = "Read 10 Pages",
+            activityGoalType = ActivityGoalType.MINUTES_PER_DAY,
+            activityGoalValue = 15
+        )
+    }
+}
+
+/**
+ * Interactive multi-step onboarding journey.
+ * When [isMandatoryOnboarding] is true, users cannot dismiss or skip until they personalize
+ * their profile, configure their starter plan (time-block, task, or activity), and start the timer.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ForgeBotGuideDialog(
     initialUserName: String,
     initialUserRole: String = "Student",
+    isMandatoryOnboarding: Boolean = true,
     topFrequentApps: List<FrequentAppSuggestion> = emptyList(),
     onRefreshScreenTime: () -> Unit = {},
     onSaveUserName: (String) -> Unit,
     onSaveUserRole: (String) -> Unit = {},
     onSaveCurrentWorking: (String) -> Unit = {},
     onSaveUserGoal: (String) -> Unit = {},
-    onStartTwoMinuteQuest: (List<FrequentAppSuggestion>, String) -> Unit = { _, _ -> },
-    onCompleteOnboarding: () -> Unit,
+    onLaunchStarterPlan: (OnboardingStarterPlan) -> Unit = {},
     onDismiss: () -> Unit,
-    onNavigateToTimer: (() -> Unit)? = null,
-    onNavigateToSchedule: (() -> Unit)? = null
+    onNavigateToTimer: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -148,7 +232,6 @@ fun ForgeBotGuideDialog(
     var selectedRole by remember { mutableStateOf(initialUserRole.ifBlank { "Student" }) }
     var customRoleText by remember { mutableStateOf("") }
     var useCustomRole by remember { mutableStateOf(false) }
-    var currentWorking by remember { mutableStateOf("") }
     var selectedGoal by remember { mutableStateOf(GOAL_CHIPS.first()) }
 
     var hasNotifications by remember { mutableStateOf(checkNotificationsPermission(context)) }
@@ -157,6 +240,41 @@ fun ForgeBotGuideDialog(
     var hasBatteryUnrestricted by remember { mutableStateOf(checkBatteryUnrestricted(context)) }
 
     val selectedBlockApps = remember { mutableStateListOf<FrequentAppSuggestion>() }
+
+    // Step 4: Starter Plan items (Time-Block, Task, Activity)
+    val initialDefaults = remember { starterDefaultsForRole(initialUserRole.ifBlank { "Student" }) }
+    var includeTimeBlock by remember { mutableStateOf(true) }
+    var timeBlockTitle by remember { mutableStateOf(initialDefaults.blockTitle) }
+    var timeBlockEdited by remember { mutableStateOf(false) }
+    var timeBlockDurationMin by remember { mutableIntStateOf(15) }
+    var timeBlockTypeName by remember { mutableStateOf(BlockType.DEEP_WORK.name) }
+
+    var includeTask by remember { mutableStateOf(true) }
+    var taskTitle by remember { mutableStateOf(initialDefaults.taskTitle) }
+    var taskEdited by remember { mutableStateOf(false) }
+    var taskPriority by remember { mutableStateOf(TaskPriority.DO_NOW) }
+
+    var includeActivity by remember { mutableStateOf(false) }
+    var activityName by remember { mutableStateOf(initialDefaults.activityName) }
+    var activityEdited by remember { mutableStateOf(false) }
+    var activityGoalType by remember { mutableStateOf(initialDefaults.activityGoalType) }
+    var activityGoalValue by remember { mutableIntStateOf(initialDefaults.activityGoalValue) }
+
+    // Step 5: Starter Timer settings
+    var timerDurationMin by remember { mutableIntStateOf(2) }
+    var timerSubjectOverride by remember { mutableStateOf("") }
+    var timerSubjectEdited by remember { mutableStateOf(false) }
+
+    fun applyRoleDefaultsIfUntouched(roleName: String) {
+        val defaults = starterDefaultsForRole(roleName)
+        if (!timeBlockEdited) timeBlockTitle = defaults.blockTitle
+        if (!taskEdited) taskTitle = defaults.taskTitle
+        if (!activityEdited) {
+            activityName = defaults.activityName
+            activityGoalType = defaults.activityGoalType
+            activityGoalValue = defaults.activityGoalValue
+        }
+    }
 
     fun refreshSystemSettings() {
         hasNotifications = checkNotificationsPermission(context)
@@ -186,17 +304,54 @@ fun ForgeBotGuideDialog(
     }
 
     val resolvedRole = if (useCustomRole && customRoleText.isNotBlank()) customRoleText.trim() else selectedRole
-    val displayName = inputName.trim().ifBlank { "Scholar" }
+    val trimmedName = inputName.trim()
+    val displayName = trimmedName.ifBlank { "Friend" }
 
     val fallbackApps = remember(context) { loadFallbackDistractionApps(context) }
     val candidateApps = remember(topFrequentApps, fallbackApps) {
-        (if (topFrequentApps.isNotEmpty()) topFrequentApps else fallbackApps).take(5)
+        (if (topFrequentApps.isNotEmpty()) topFrequentApps else fallbackApps).take(6)
+    }
+
+    val hasValidTimeBlock = includeTimeBlock && timeBlockTitle.isNotBlank()
+    val hasValidTask = includeTask && taskTitle.isNotBlank()
+    val hasValidActivity = includeActivity && activityName.isNotBlank()
+    val starterItemsCount = listOf(hasValidTimeBlock, hasValidTask, hasValidActivity).count { it }
+
+    val derivedTimerSubject = when {
+        hasValidTimeBlock -> timeBlockTitle.trim()
+        hasValidTask -> taskTitle.trim()
+        hasValidActivity -> activityName.trim()
+        else -> "$resolvedRole Focus Win"
+    }
+    val effectiveTimerSubject = if (timerSubjectEdited && timerSubjectOverride.isNotBlank()) {
+        timerSubjectOverride.trim()
+    } else {
+        derivedTimerSubject
+    }
+
+    val canAdvance = when (step) {
+        1 -> trimmedName.isNotEmpty()
+        4 -> starterItemsCount >= 1
+        else -> true
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        onDismissRequest = {
+            if (!isMandatoryOnboarding) onDismiss()
+        },
+        properties = DialogProperties(
+            dismissOnBackPress = !isMandatoryOnboarding,
+            dismissOnClickOutside = !isMandatoryOnboarding,
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        BackHandler(enabled = isMandatoryOnboarding) {
+            if (step > 1) {
+                step--
+            }
+        }
+
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.background
@@ -217,7 +372,7 @@ fun ForgeBotGuideDialog(
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
-                // Top Bar
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -241,18 +396,18 @@ fun ForgeBotGuideDialog(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "WELCOME SETUP • $step/5",
+                                text = "KOORVAAL JOURNEY • $step OF 5",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Emerald500
                             )
                             Text(
                                 text = when (step) {
-                                    1 -> "First, What's Your Name?"
-                                    2 -> "Your Work & Goal"
-                                    3 -> "Turn On Settings (Guided)"
-                                    4 -> "Block Your Top Distraction"
-                                    else -> "Your First 2m Win & Reward"
+                                    1 -> "Personalize Your Space"
+                                    2 -> "Enable Focus Permissions"
+                                    3 -> "Shield Your Top Distractions"
+                                    4 -> "Build Your Starter Plan"
+                                    else -> "Launch Your First Timer"
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -261,15 +416,10 @@ fun ForgeBotGuideDialog(
                             )
                         }
                     }
-                    TextButton(
-                        onClick = {
-                            onSaveUserName(displayName)
-                            onSaveUserRole(resolvedRole)
-                            onCompleteOnboarding()
-                            onDismiss()
+                    if (!isMandatoryOnboarding) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    ) {
-                        Text("Skip", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -303,345 +453,147 @@ fun ForgeBotGuideDialog(
                         .verticalScroll(rememberScrollState())
                 ) {
                     AnimatedContent(targetState = step, label = "onboardingStep") { currentStep ->
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
                             when (currentStep) {
-                                1 -> {
-                                    GuideContentBubble(
-                                        title = "Welcome to KoorVaal",
-                                        message = "Let's start with your name. KoorVaal uses it in your reminders, focus celebrations, and distraction shield nudges — 100% private on this device."
-                                    )
-                                    OutlinedTextField(
-                                        value = inputName,
-                                        onValueChange = { inputName = it },
-                                        placeholder = { Text("Enter your name") },
-                                        label = { Text("Your Name") },
-                                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
-                                    ForgeInfoBanner(
-                                        text = "No account, no cloud tracking. Everything stays locally on your phone.",
-                                        icon = Icons.Default.Shield
-                                    )
-                                }
+                                1 -> OnboardingStepOneIdentity(
+                                    inputName = inputName,
+                                    onNameChange = { inputName = it },
+                                    selectedRole = selectedRole,
+                                    useCustomRole = useCustomRole,
+                                    customRoleText = customRoleText,
+                                    selectedGoal = selectedGoal,
+                                    onSelectRole = { role ->
+                                        useCustomRole = false
+                                        selectedRole = role
+                                        applyRoleDefaultsIfUntouched(role)
+                                    },
+                                    onToggleCustomRole = { useCustomRole = !useCustomRole },
+                                    onCustomRoleChange = { customRoleText = it },
+                                    onSelectGoal = { selectedGoal = it }
+                                )
 
-                                2 -> {
-                                    GuideContentBubble(
-                                        title = "Nice to meet you, $displayName!",
-                                        message = "Tell us your profession, what you're currently working on, and your main goal so we set up the right 2-minute starter win for you."
-                                    )
-
-                                    Text("Profession", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        ROLE_OPTIONS.forEach { opt ->
-                                            val sel = !useCustomRole && selectedRole == opt.title
-                                            ForgeActionPill(
-                                                text = opt.title,
-                                                isPrimary = sel,
-                                                onClick = {
-                                                    useCustomRole = false
-                                                    selectedRole = opt.title
-                                                }
-                                            )
-                                        }
-                                        ForgeActionPill(
-                                            text = "Other",
-                                            isPrimary = useCustomRole,
-                                            onClick = { useCustomRole = !useCustomRole }
-                                        )
-                                    }
-
-                                    if (useCustomRole) {
-                                        OutlinedTextField(
-                                            value = customRoleText,
-                                            onValueChange = { customRoleText = it },
-                                            label = { Text("Your Profession") },
-                                            placeholder = { Text("e.g., Doctor, Designer, Founder") },
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth(),
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                    }
-
-                                    Text("Currently Working On", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        WORKING_CHIPS.forEach { chip ->
-                                            ForgeActionPill(
-                                                text = chip,
-                                                isPrimary = currentWorking.equals(chip, ignoreCase = true),
-                                                onClick = { currentWorking = chip }
-                                            )
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = currentWorking,
-                                        onValueChange = { currentWorking = it },
-                                        label = { Text("Current Focus / Project") },
-                                        placeholder = { Text("e.g., Math Finals, Building KoorVaal") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-
-                                    Text("Your Goal with KoorVaal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        GOAL_CHIPS.forEach { goal ->
-                                            ForgeActionPill(
-                                                text = goal,
-                                                isPrimary = selectedGoal == goal,
-                                                onClick = { selectedGoal = goal }
-                                            )
-                                        }
-                                    }
-                                }
-
-                                3 -> {
-                                    val nextIndex = when {
-                                        !hasNotifications -> 0
-                                        !hasUsageStats -> 1
-                                        !hasOverlay -> 2
-                                        !hasBatteryUnrestricted -> 3
-                                        else -> -1
-                                    }
-                                    val readyCount = listOf(hasNotifications, hasUsageStats, hasOverlay, hasBatteryUnrestricted).count { it }
-
-                                    GuideContentBubble(
-                                        title = "Follow the Hand: Turn On Settings ($readyCount/4)",
-                                        message = if (nextIndex == -1) {
-                                            "Awesome, $displayName! All 4 settings are ON. Tap Next to see your most-used apps."
+                                2 -> OnboardingStepTwoPermissions(
+                                    displayName = displayName,
+                                    hasNotifications = hasNotifications,
+                                    hasUsageStats = hasUsageStats,
+                                    hasOverlay = hasOverlay,
+                                    hasBatteryUnrestricted = hasBatteryUnrestricted,
+                                    onRequestNotifications = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                         } else {
-                                            "Tap the highlighted button below and follow the exact steps on Android so KoorVaal can block distractions and fire exact reminders."
-                                        }
-                                    )
-
-                                    GuidedHandSettingRow(
-                                        icon = Icons.Default.Notifications,
-                                        title = "1. Notifications",
-                                        tapPath = "Tap 'Turn On' → Tap 'Allow' in the popup",
-                                        isGranted = hasNotifications,
-                                        isCurrentFocus = nextIndex == 0,
-                                        actionLabel = "Turn On",
-                                        onClick = {
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                            } else {
-                                                runCatching {
-                                                    context.startActivity(
-                                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                                        }
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    )
-
-                                    GuidedHandSettingRow(
-                                        icon = Icons.Default.QueryStats,
-                                        title = "2. Usage Access",
-                                        tapPath = "Tap 'Open' → Find 'KoorVaal' → Toggle 'Permit usage access' ON",
-                                        isGranted = hasUsageStats,
-                                        isCurrentFocus = nextIndex == 1,
-                                        actionLabel = "Open",
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                            }
-                                        }
-                                    )
-
-                                    GuidedHandSettingRow(
-                                        icon = Icons.Default.Layers,
-                                        title = "3. Display Over Other Apps",
-                                        tapPath = "Tap 'Open' → Toggle 'Allow display over other apps' ON",
-                                        isGranted = hasOverlay,
-                                        isCurrentFocus = nextIndex == 2,
-                                        actionLabel = "Open",
-                                        onClick = {
                                             runCatching {
                                                 context.startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                        Uri.parse("package:${context.packageName}")
-                                                    )
+                                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                    }
                                                 )
                                             }
                                         }
-                                    )
-
-                                    GuidedHandSettingRow(
-                                        icon = Icons.Default.BatteryChargingFull,
-                                        title = "4. Battery Unrestricted",
-                                        tapPath = "Tap 'Allow' → Tap 'Allow' on the battery dialog",
-                                        isGranted = hasBatteryUnrestricted,
-                                        isCurrentFocus = nextIndex == 3,
-                                        actionLabel = "Allow",
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                                                        Uri.parse("package:${context.packageName}")
-                                                    )
-                                                )
-                                            }
+                                    },
+                                    onOpenUsageAccess = {
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                                         }
-                                    )
-                                }
+                                    },
+                                    onOpenOverlay = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onOpenBattery = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
+                                            )
+                                        }
+                                    }
+                                )
 
-                                4 -> {
-                                    GuideContentBubble(
-                                        title = if (topFrequentApps.isNotEmpty()) {
-                                            "Your Most-Used Apps Today"
+                                3 -> OnboardingStepThreeShieldApps(
+                                    topFrequentApps = topFrequentApps,
+                                    candidateApps = candidateApps,
+                                    selectedBlockApps = selectedBlockApps,
+                                    onToggleApp = { app ->
+                                        if (selectedBlockApps.any { it.packageName == app.packageName }) {
+                                            selectedBlockApps.removeAll { it.packageName == app.packageName }
                                         } else {
-                                            "Pick Distracting Apps to Block"
-                                        },
-                                        message = "You're spending the most time on these apps. Select 1 or more to block for just 2 minutes — zero pressure, instant shield test!"
-                                    )
-
-                                    if (candidateApps.isEmpty()) {
-                                        ForgeInfoBanner(
-                                            text = "No distracting apps detected yet — you can add any app anytime in Shield → App Blocker.",
-                                            icon = Icons.Default.Shield
-                                        )
-                                    } else {
-                                        candidateApps.forEach { app ->
-                                            val isSelected = selectedBlockApps.any { it.packageName == app.packageName }
-                                            ForgeCard(
-                                                onClick = {
-                                                    if (isSelected) {
-                                                        selectedBlockApps.removeAll { it.packageName == app.packageName }
-                                                    } else {
-                                                        selectedBlockApps.add(app)
-                                                    }
-                                                },
-                                                borderColor = if (isSelected) Emerald500 else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
-                                                containerColor = if (isSelected) Emerald500.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Block,
-                                                            contentDescription = null,
-                                                            tint = if (isSelected) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.size(20.dp)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(12.dp))
-                                                        Column {
-                                                            Text(app.appName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                                            Text(
-                                                                text = if (app.minutesToday > 0) "${app.minutesToday}m used today" else "Tap to block for 2m test",
-                                                                style = MaterialTheme.typography.bodySmall,
-                                                                color = if (app.minutesToday > 0) Amber500 else MaterialTheme.colorScheme.onSurfaceVariant
-                                                            )
-                                                        }
-                                                    }
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.surfaceVariant
-                                                    ) {
-                                                        Text(
-                                                            text = if (isSelected) "Blocked (2m)" else "Select",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            selectedBlockApps.add(app)
                                         }
                                     }
-                                }
+                                )
 
-                                5 -> {
-                                    val questSubject = currentWorking.trim().ifBlank { "$resolvedRole 2m Win" }
-                                    ForgeCard(
-                                        borderColor = Emerald500.copy(alpha = 0.65f),
-                                        containerColor = Emerald500.copy(alpha = 0.10f)
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(18.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            GlowingGreenFlameBadge(days = 1, size = 72.dp)
-                                            Text(
-                                                text = "2-Minute First Win + Reward",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Emerald500
-                                            )
-                                            Text(
-                                                text = "Finish this quick 2-minute session on '$questSubject' to unlock your Welcome Focus Reward & celebration!",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
+                                4 -> OnboardingStepFourStarterPlan(
+                                    includeTimeBlock = includeTimeBlock,
+                                    onToggleTimeBlock = { includeTimeBlock = it },
+                                    timeBlockTitle = timeBlockTitle,
+                                    onTimeBlockTitleChange = {
+                                        timeBlockEdited = true
+                                        timeBlockTitle = it
+                                    },
+                                    timeBlockDurationMin = timeBlockDurationMin,
+                                    onTimeBlockDurationChange = { timeBlockDurationMin = it },
+                                    timeBlockTypeName = timeBlockTypeName,
+                                    onTimeBlockTypeChange = { timeBlockTypeName = it },
+                                    includeTask = includeTask,
+                                    onToggleTask = { includeTask = it },
+                                    taskTitle = taskTitle,
+                                    onTaskTitleChange = {
+                                        taskEdited = true
+                                        taskTitle = it
+                                    },
+                                    taskPriority = taskPriority,
+                                    onTaskPriorityChange = { taskPriority = it },
+                                    includeActivity = includeActivity,
+                                    onToggleActivity = { includeActivity = it },
+                                    activityName = activityName,
+                                    onActivityNameChange = {
+                                        activityEdited = true
+                                        activityName = it
+                                    },
+                                    activityGoalType = activityGoalType,
+                                    onActivityGoalTypeChange = { type ->
+                                        activityGoalType = type
+                                        activityGoalValue = if (type == ActivityGoalType.TIMES_PER_DAY) 1 else 15
+                                    },
+                                    activityGoalValue = activityGoalValue,
+                                    onActivityGoalValueChange = { activityGoalValue = it },
+                                    starterItemsCount = starterItemsCount
+                                )
 
-                                    ForgeCard {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text("Ready to Launch:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Emerald500)
-                                            Text("• Time-Block: $questSubject (2 min)", style = MaterialTheme.typography.bodySmall)
-                                            Text(
-                                                text = if (selectedBlockApps.isNotEmpty()) {
-                                                    "• Shield Blocking: ${selectedBlockApps.joinToString { it.appName }}"
-                                                } else {
-                                                    "• Shield Ready: Relaxed Mode"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall
-                                            )
-                                            Text("• Goal: $selectedGoal", style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-
-                                    Button(
-                                        onClick = {
-                                            onSaveUserName(displayName)
-                                            onSaveUserRole(resolvedRole)
-                                            onSaveCurrentWorking(currentWorking)
-                                            onSaveUserGoal(selectedGoal)
-                                            onStartTwoMinuteQuest(selectedBlockApps.toList(), questSubject)
-                                            if (TimerService.timerState.value.status == TimerStatus.IDLE) {
-                                                TimerService.startTimer(
-                                                    context = context,
-                                                    subject = questSubject,
-                                                    topic = "First 2m Welcome Quest",
-                                                    durationSeconds = 2 * 60,
-                                                    sessionType = SessionType.DEEP
-                                                )
-                                            }
-                                            onCompleteOnboarding()
-                                            onDismiss()
-                                            onNavigateToTimer?.invoke()
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.fillMaxWidth().height(54.dp)
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Create 2m Block & Start Focus →", fontWeight = FontWeight.ExtraBold)
-                                    }
-                                }
+                                else -> OnboardingStepFiveLaunchTimer(
+                                    displayName = displayName,
+                                    selectedGoal = selectedGoal,
+                                    hasValidTimeBlock = hasValidTimeBlock,
+                                    timeBlockTitle = timeBlockTitle.trim(),
+                                    timeBlockDurationMin = timeBlockDurationMin,
+                                    hasValidTask = hasValidTask,
+                                    taskTitle = taskTitle.trim(),
+                                    taskPriority = taskPriority,
+                                    hasValidActivity = hasValidActivity,
+                                    activityName = activityName.trim(),
+                                    activityGoalType = activityGoalType,
+                                    activityGoalValue = activityGoalValue,
+                                    selectedBlockApps = selectedBlockApps,
+                                    timerSubject = if (timerSubjectEdited) timerSubjectOverride else derivedTimerSubject,
+                                    onTimerSubjectChange = {
+                                        timerSubjectEdited = true
+                                        timerSubjectOverride = it
+                                    },
+                                    timerDurationMin = timerDurationMin,
+                                    onTimerDurationChange = { timerDurationMin = it }
+                                )
                             }
                         }
                     }
@@ -649,7 +601,7 @@ fun ForgeBotGuideDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Bottom Navigation
+                // Bottom Action Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -658,55 +610,715 @@ fun ForgeBotGuideDialog(
                         OutlinedButton(
                             onClick = { step-- },
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.weight(0.38f).height(50.dp)
+                            modifier = Modifier
+                                .weight(0.34f)
+                                .height(52.dp)
                         ) {
                             Text("Back", maxLines = 1)
                         }
                     }
-                    Button(
-                        onClick = {
-                            when (step) {
-                                1 -> {
-                                    onSaveUserName(displayName)
-                                    step = 2
+
+                    if (step < 5) {
+                        Button(
+                            enabled = canAdvance,
+                            onClick = {
+                                when (step) {
+                                    1 -> {
+                                        onSaveUserName(displayName)
+                                        onSaveUserRole(resolvedRole)
+                                        onSaveCurrentWorking(derivedTimerSubject)
+                                        onSaveUserGoal(selectedGoal)
+                                        step = 2
+                                    }
+                                    2 -> step = 3
+                                    3 -> step = 4
+                                    4 -> {
+                                        if (!timerSubjectEdited) {
+                                            timerSubjectOverride = derivedTimerSubject
+                                        }
+                                        step = 5
+                                    }
                                 }
-                                2 -> {
-                                    onSaveUserRole(resolvedRole)
-                                    onSaveCurrentWorking(currentWorking)
-                                    onSaveUserGoal(selectedGoal)
-                                    step = 3
-                                }
-                                3, 4 -> step++
-                                else -> {
-                                    onSaveUserName(displayName)
-                                    onSaveUserRole(resolvedRole)
-                                    onCompleteOnboarding()
-                                    onDismiss()
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(if (step > 1) 0.62f else 1f).height(50.dp)
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = when (step) {
-                                1 -> "Next: Your Work & Goal"
-                                2 -> "Next: Turn On Settings"
-                                3 -> "Next: Top Distractions"
-                                4 -> "Next: 2m Starter Win"
-                                else -> "Enter KoorVaal"
                             },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(if (step > 1) 0.66f else 1f)
+                                .height(52.dp)
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when (step) {
+                                    1 -> "Next: Focus Permissions"
+                                    2 -> "Next: Distraction Shield"
+                                    3 -> "Next: Build Starter Plan"
+                                    else -> "Next: Start Focus Timer"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                onSaveUserName(displayName)
+                                onSaveUserRole(resolvedRole)
+                                onSaveCurrentWorking(effectiveTimerSubject)
+                                onSaveUserGoal(selectedGoal)
+                                val plan = OnboardingStarterPlan(
+                                    includeTimeBlock = hasValidTimeBlock,
+                                    timeBlockTitle = timeBlockTitle.trim(),
+                                    timeBlockDurationMinutes = timeBlockDurationMin,
+                                    timeBlockTypeName = timeBlockTypeName,
+                                    includeTask = hasValidTask,
+                                    taskTitle = taskTitle.trim(),
+                                    taskPriorityName = taskPriority.name,
+                                    includeActivity = hasValidActivity,
+                                    activityName = activityName.trim(),
+                                    activityGoalType = activityGoalType,
+                                    activityGoalValue = activityGoalValue,
+                                    timerSubject = effectiveTimerSubject,
+                                    timerDurationMinutes = timerDurationMin,
+                                    selectedApps = selectedBlockApps.toList()
+                                )
+                                onLaunchStarterPlan(plan)
+                                if (TimerService.timerState.value.status == TimerStatus.IDLE) {
+                                    TimerService.startTimer(
+                                        context = context,
+                                        subject = effectiveTimerSubject,
+                                        topic = "First Focus Session",
+                                        durationSeconds = timerDurationMin * 60,
+                                        sessionType = SessionType.DEEP
+                                    )
+                                }
+                                onNavigateToTimer?.invoke()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Emerald600),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(0.66f)
+                                .height(52.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Create Plan & Start Timer",
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnboardingStepOneIdentity(
+    inputName: String,
+    onNameChange: (String) -> Unit,
+    selectedRole: String,
+    useCustomRole: Boolean,
+    customRoleText: String,
+    selectedGoal: String,
+    onSelectRole: (String) -> Unit,
+    onToggleCustomRole: () -> Unit,
+    onCustomRoleChange: (String) -> Unit,
+    onSelectGoal: (String) -> Unit
+) {
+    GuideContentBubble(
+        title = "Welcome to KoorVaal",
+        message = "Let's personalize your focus workspace in under 60 seconds — 100% private on your phone with zero cloud accounts."
+    )
+
+    OutlinedTextField(
+        value = inputName,
+        onValueChange = onNameChange,
+        placeholder = { Text("Enter your first name") },
+        label = { Text("Your Name") },
+        supportingText = if (inputName.isBlank()) {
+            { Text("Required to start your setup journey") }
+        } else null,
+        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp)
+    )
+
+    Text("What fits your daily work best?", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ROLE_OPTIONS.forEach { opt ->
+            ForgeActionPill(
+                text = opt.title,
+                isPrimary = !useCustomRole && selectedRole == opt.title,
+                onClick = { onSelectRole(opt.title) }
+            )
+        }
+        ForgeActionPill(
+            text = "Other",
+            isPrimary = useCustomRole,
+            onClick = onToggleCustomRole
+        )
+    }
+
+    AnimatedVisibility(visible = useCustomRole) {
+        OutlinedTextField(
+            value = customRoleText,
+            onValueChange = onCustomRoleChange,
+            label = { Text("Your Role / Profession") },
+            placeholder = { Text("e.g., Founder, Designer, Doctor") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+    }
+
+    Text("Primary focus goal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        GOAL_CHIPS.forEach { goal ->
+            ForgeActionPill(
+                text = goal,
+                isPrimary = selectedGoal == goal,
+                onClick = { onSelectGoal(goal) }
+            )
+        }
+    }
+
+    ForgeInfoBanner(
+        text = "Your role pre-fills tailored starter templates for Time-Blocks, Tasks, and Habits ahead.",
+        icon = Icons.Default.Shield
+    )
+}
+
+@Composable
+private fun OnboardingStepTwoPermissions(
+    displayName: String,
+    hasNotifications: Boolean,
+    hasUsageStats: Boolean,
+    hasOverlay: Boolean,
+    hasBatteryUnrestricted: Boolean,
+    onRequestNotifications: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
+    onOpenOverlay: () -> Unit,
+    onOpenBattery: () -> Unit
+) {
+    val nextIndex = when {
+        !hasNotifications -> 0
+        !hasUsageStats -> 1
+        !hasOverlay -> 2
+        !hasBatteryUnrestricted -> 3
+        else -> -1
+    }
+    val readyCount = listOf(hasNotifications, hasUsageStats, hasOverlay, hasBatteryUnrestricted).count { it }
+
+    GuideContentBubble(
+        title = "Follow the Highlight: Permissions ($readyCount/4)",
+        message = if (nextIndex == -1) {
+            "Awesome, $displayName! All 4 Android permissions are ON so timers, alarms, and App Shield run reliably."
+        } else {
+            "Tap the highlighted button below so KoorVaal can fire exact timer reminders, track screen time, and block distracting apps."
+        }
+    )
+
+    GuidedHandSettingRow(
+        icon = Icons.Default.Notifications,
+        title = "1. Notifications",
+        tapPath = "Tap 'Turn On' then choose 'Allow' for timer alerts",
+        isGranted = hasNotifications,
+        isCurrentFocus = nextIndex == 0,
+        actionLabel = "Turn On",
+        onClick = onRequestNotifications
+    )
+
+    GuidedHandSettingRow(
+        icon = Icons.Default.QueryStats,
+        title = "2. Usage Access",
+        tapPath = "Tap 'Open', find KoorVaal, and allow usage access",
+        isGranted = hasUsageStats,
+        isCurrentFocus = nextIndex == 1,
+        actionLabel = "Open",
+        onClick = onOpenUsageAccess
+    )
+
+    GuidedHandSettingRow(
+        icon = Icons.Default.Layers,
+        title = "3. Display Over Other Apps",
+        tapPath = "Tap 'Open' and enable overlay so the block shield appears",
+        isGranted = hasOverlay,
+        isCurrentFocus = nextIndex == 2,
+        actionLabel = "Open",
+        onClick = onOpenOverlay
+    )
+
+    GuidedHandSettingRow(
+        icon = Icons.Default.BatteryChargingFull,
+        title = "4. Battery Unrestricted",
+        tapPath = "Tap 'Allow' so Android never pauses your active focus timer",
+        isGranted = hasBatteryUnrestricted,
+        isCurrentFocus = nextIndex == 3,
+        actionLabel = "Allow",
+        onClick = onOpenBattery
+    )
+}
+
+@Composable
+private fun OnboardingStepThreeShieldApps(
+    topFrequentApps: List<FrequentAppSuggestion>,
+    candidateApps: List<FrequentAppSuggestion>,
+    selectedBlockApps: List<FrequentAppSuggestion>,
+    onToggleApp: (FrequentAppSuggestion) -> Unit
+) {
+    GuideContentBubble(
+        title = if (topFrequentApps.isNotEmpty()) {
+            "Your Most-Used Apps Today"
+        } else {
+            "Pick Distracting Apps to Shield"
+        },
+        message = "Select any apps you want KoorVaal to block during your first focus session. You can adjust this anytime in Shield."
+    )
+
+    if (candidateApps.isEmpty()) {
+        ForgeInfoBanner(
+            text = "No distracting apps detected yet — Relaxed Shield will still stay ready, and you can add apps anytime in Shield.",
+            icon = Icons.Default.Shield
+        )
+    } else {
+        candidateApps.forEach { app ->
+            val isSelected = selectedBlockApps.any { it.packageName == app.packageName }
+            ForgeCard(
+                onClick = { onToggleApp(app) },
+                borderColor = if (isSelected) Emerald500 else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                containerColor = if (isSelected) Emerald500.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            imageVector = Icons.Default.Block,
+                            contentDescription = null,
+                            tint = if (isSelected) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(app.appName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (app.minutesToday > 0) "${app.minutesToday}m used today" else "Tap to block during focus",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (app.minutesToday > 0) Amber500 else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isSelected) Emerald500 else MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Text(
+                            text = if (isSelected) "Shielded" else "Select",
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnboardingStepFourStarterPlan(
+    includeTimeBlock: Boolean,
+    onToggleTimeBlock: (Boolean) -> Unit,
+    timeBlockTitle: String,
+    onTimeBlockTitleChange: (String) -> Unit,
+    timeBlockDurationMin: Int,
+    onTimeBlockDurationChange: (Int) -> Unit,
+    timeBlockTypeName: String,
+    onTimeBlockTypeChange: (String) -> Unit,
+    includeTask: Boolean,
+    onToggleTask: (Boolean) -> Unit,
+    taskTitle: String,
+    onTaskTitleChange: (String) -> Unit,
+    taskPriority: TaskPriority,
+    onTaskPriorityChange: (TaskPriority) -> Unit,
+    includeActivity: Boolean,
+    onToggleActivity: (Boolean) -> Unit,
+    activityName: String,
+    onActivityNameChange: (String) -> Unit,
+    activityGoalType: ActivityGoalType,
+    onActivityGoalTypeChange: (ActivityGoalType) -> Unit,
+    activityGoalValue: Int,
+    onActivityGoalValueChange: (Int) -> Unit,
+    starterItemsCount: Int
+) {
+    GuideContentBubble(
+        title = "Build Your First Plan for Today",
+        message = "Toggle and customize a Time-Block, a Task, an Activity — or all three. Include at least 1 item to continue to the timer."
+    )
+
+    // 1. Time-Block Card
+    StarterPlanToggleCard(
+        icon = Icons.Default.Schedule,
+        title = "Create a Time-Block",
+        subtitle = "Starts now on today's schedule",
+        enabled = includeTimeBlock,
+        onToggle = onToggleTimeBlock
+    ) {
+        OutlinedTextField(
+            value = timeBlockTitle,
+            onValueChange = onTimeBlockTitleChange,
+            label = { Text("Time-Block Title") },
+            placeholder = { Text("e.g., Deep Study Session") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+        Text("Block Type", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(BlockType.DEEP_WORK, BlockType.SHALLOW_WORK).forEach { type ->
+                ForgeActionPill(
+                    text = type.displayName,
+                    isPrimary = timeBlockTypeName == type.name,
+                    onClick = { onTimeBlockTypeChange(type.name) }
+                )
+            }
+        }
+        Text("Duration", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            BLOCK_DURATION_OPTIONS.forEach { mins ->
+                ForgeActionPill(
+                    text = "${mins}m",
+                    isPrimary = timeBlockDurationMin == mins,
+                    onClick = { onTimeBlockDurationChange(mins) }
+                )
+            }
+        }
+    }
+
+    // 2. Task Card
+    StarterPlanToggleCard(
+        icon = Icons.Default.TaskAlt,
+        title = "Create a Task",
+        subtitle = "Added to Today's priority queue",
+        enabled = includeTask,
+        onToggle = onToggleTask
+    ) {
+        OutlinedTextField(
+            value = taskTitle,
+            onValueChange = onTaskTitleChange,
+            label = { Text("Task Name") },
+            placeholder = { Text("e.g., Finish Chapter 3 exercises") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+        Text("Priority", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(TaskPriority.DO_NOW, TaskPriority.PLAN, TaskPriority.QUICK).forEach { pri ->
+                ForgeActionPill(
+                    text = pri.numberedLabel,
+                    isPrimary = taskPriority == pri,
+                    onClick = { onTaskPriorityChange(pri) }
+                )
+            }
+        }
+    }
+
+    // 3. Daily Activity Card
+    StarterPlanToggleCard(
+        icon = Icons.Default.FitnessCenter,
+        title = "Create an Activity",
+        subtitle = "Track daily habits with 1-tap logging",
+        enabled = includeActivity,
+        onToggle = onToggleActivity
+    ) {
+        OutlinedTextField(
+            value = activityName,
+            onValueChange = onActivityNameChange,
+            label = { Text("Activity Name") },
+            placeholder = { Text("e.g., Read 10 pages, Walk, Meditate") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp)
+        )
+        Text("Daily Target", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ForgeActionPill(
+                text = "Minutes / day",
+                isPrimary = activityGoalType == ActivityGoalType.MINUTES_PER_DAY,
+                onClick = { onActivityGoalTypeChange(ActivityGoalType.MINUTES_PER_DAY) }
+            )
+            ForgeActionPill(
+                text = "Times / day",
+                isPrimary = activityGoalType == ActivityGoalType.TIMES_PER_DAY,
+                onClick = { onActivityGoalTypeChange(ActivityGoalType.TIMES_PER_DAY) }
+            )
+        }
+        val targetOptions = if (activityGoalType == ActivityGoalType.MINUTES_PER_DAY) {
+            ACTIVITY_MINUTES_OPTIONS
+        } else {
+            ACTIVITY_TIMES_OPTIONS
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            targetOptions.forEach { target ->
+                val suffix = if (activityGoalType == ActivityGoalType.MINUTES_PER_DAY) "m" else "x"
+                ForgeActionPill(
+                    text = "$target$suffix",
+                    isPrimary = activityGoalValue == target,
+                    onClick = { onActivityGoalValueChange(target) }
+                )
+            }
+        }
+    }
+
+    if (starterItemsCount == 0) {
+        ForgeInfoBanner(
+            text = "Enable and name at least one Time-Block, Task, or Activity above to unlock the timer step.",
+            icon = Icons.Default.Flag
+        )
+    }
+}
+
+@Composable
+private fun StarterPlanToggleCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    content: @Composable () -> Unit
+) {
+    ForgeCard(
+        borderColor = if (enabled) Emerald500.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+        containerColor = if (enabled) Emerald500.copy(alpha = 0.06f) else MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (enabled) Emerald500.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (enabled) Emerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Emerald500)
+                )
+            }
+
+            AnimatedVisibility(visible = enabled) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    content()
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnboardingStepFiveLaunchTimer(
+    displayName: String,
+    selectedGoal: String,
+    hasValidTimeBlock: Boolean,
+    timeBlockTitle: String,
+    timeBlockDurationMin: Int,
+    hasValidTask: Boolean,
+    taskTitle: String,
+    taskPriority: TaskPriority,
+    hasValidActivity: Boolean,
+    activityName: String,
+    activityGoalType: ActivityGoalType,
+    activityGoalValue: Int,
+    selectedBlockApps: List<FrequentAppSuggestion>,
+    timerSubject: String,
+    onTimerSubjectChange: (String) -> Unit,
+    timerDurationMin: Int,
+    onTimerDurationChange: (Int) -> Unit
+) {
+    ForgeCard(
+        borderColor = Emerald500.copy(alpha = 0.65f),
+        containerColor = Emerald500.copy(alpha = 0.10f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            GlowingGreenFlameBadge(days = 1, size = 70.dp)
+            Text(
+                text = "You're All Set, $displayName!",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = Emerald500
+            )
+            Text(
+                text = "Tap the button below to save your starter plan and begin your first live focus timer session.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    ForgeCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "YOUR STARTER PLAN",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = Emerald500
+            )
+            if (hasValidTimeBlock) {
+                LaunchSummaryRow(
+                    icon = Icons.Default.Schedule,
+                    label = "Time-Block: $timeBlockTitle ($timeBlockDurationMin min, today)"
+                )
+            }
+            if (hasValidTask) {
+                LaunchSummaryRow(
+                    icon = Icons.Default.TaskAlt,
+                    label = "Task: $taskTitle (${taskPriority.shortLabel}, today)"
+                )
+            }
+            if (hasValidActivity) {
+                val unit = if (activityGoalType == ActivityGoalType.MINUTES_PER_DAY) "min/day" else "times/day"
+                LaunchSummaryRow(
+                    icon = Icons.Default.FitnessCenter,
+                    label = "Activity: $activityName ($activityGoalValue $unit)"
+                )
+            }
+            LaunchSummaryRow(
+                icon = Icons.Default.Shield,
+                label = if (selectedBlockApps.isNotEmpty()) {
+                    "Shielding: ${selectedBlockApps.joinToString { it.appName }}"
+                } else {
+                    "Shield Mode: Relaxed Shield ready"
+                }
+            )
+            LaunchSummaryRow(
+                icon = Icons.Default.Flag,
+                label = "Focus Goal: $selectedGoal"
+            )
+        }
+    }
+
+    ForgeCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Default.Timer, contentDescription = null, tint = Emerald500, modifier = Modifier.size(18.dp))
+                Text("First Focus Timer", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedTextField(
+                value = timerSubject,
+                onValueChange = onTimerSubjectChange,
+                label = { Text("Session Subject") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+
+            Text("Timer Length", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TIMER_DURATION_OPTIONS.forEach { mins ->
+                    val label = if (mins == 2) "2m Quick Win" else "${mins}m"
+                    ForgeActionPill(
+                        text = label,
+                        isPrimary = timerDurationMin == mins,
+                        onClick = { onTimerDurationChange(mins) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchSummaryRow(icon: ImageVector, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Emerald500, modifier = Modifier.size(16.dp))
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

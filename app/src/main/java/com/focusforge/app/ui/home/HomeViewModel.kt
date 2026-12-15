@@ -252,13 +252,15 @@ class HomeViewModel @Inject constructor(
             ProtectionBundle(snapshot.activeProfile, vpnRunning, blockedSites, screenTime.first, screenTime.second)
         },
         combine(
-            _manualShowBotGuide,
+            combine(_manualShowBotGuide, _dismissedUpdateGuide) { isManual, dismissedUpdate ->
+                isManual to dismissedUpdate
+            },
             policyBridge.activeBlock,
             policyBridge.nextBlock,
             policyBridge.nextBlockStartMillis,
             com.focusforge.app.scheduling.SkippedBlockStorage.revision
-        ) { isManual, activeBlock, nextBlock, nextStart, _ ->
-            ScheduleBundle(isManual, activeBlock, nextBlock, nextStart)
+        ) { (isManual, dismissedUpdate), activeBlock, nextBlock, nextStart, _ ->
+            ScheduleBundle(isManual, dismissedUpdate, activeBlock, nextBlock, nextStart)
         },
         combine(
             blockRunDao.getAllRuns(),
@@ -511,7 +513,7 @@ class HomeViewModel @Inject constructor(
         }
 
         val showUpdate = onboardingCompleted &&
-            !_dismissedUpdateGuide.value &&
+            !sched.dismissedUpdateGuide &&
             userPreferencesRepository.getLastSeenGuideVersion() < CURRENT_GUIDE_VERSION
 
         HomeUiState(
@@ -601,36 +603,109 @@ class HomeViewModel @Inject constructor(
         selectedApps: List<FrequentAppSuggestion>,
         subject: String
     ) {
+        completeOnboardingWithStarterPlan(
+            com.focusforge.app.ui.bot.OnboardingStarterPlan(
+                includeTimeBlock = true,
+                timeBlockTitle = subject.ifBlank { "First 2m Deep Focus" },
+                timeBlockDurationMinutes = 2,
+                timeBlockTypeName = BlockType.DEEP_WORK.name,
+                includeTask = false,
+                taskTitle = "",
+                taskPriorityName = com.focusforge.app.data.local.entity.TaskPriority.DO_NOW.name,
+                includeActivity = false,
+                activityName = "",
+                activityGoalType = ActivityGoalType.TIMES_PER_DAY,
+                activityGoalValue = 1,
+                timerSubject = subject.ifBlank { "First 2m Deep Focus" },
+                timerDurationMinutes = 2,
+                selectedApps = selectedApps
+            )
+        )
+    }
+
+    fun completeOnboardingWithStarterPlan(
+        plan: com.focusforge.app.ui.bot.OnboardingStarterPlan
+    ) {
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            selectedApps.forEach { app ->
+            plan.selectedApps.forEach { app ->
                 blockedAppRepository.setAppBlocked(
                     packageName = app.packageName,
                     appName = app.appName,
                     isBlocked = true
                 )
             }
-            if (selectedApps.isNotEmpty()) {
-                policyStore.setActiveProfile(com.focusforge.app.data.model.BlockingProfile.RELAXED)
+            if (plan.selectedApps.isNotEmpty()) {
+                val hasDeepBlock = plan.includeTimeBlock &&
+                    plan.timeBlockTypeName == BlockType.DEEP_WORK.name
+                policyStore.setActiveProfile(
+                    if (hasDeepBlock) BlockingProfile.STRICT else BlockingProfile.RELAXED
+                )
                 AppBlockerService.start(appContext)
             }
-            val cal = Calendar.getInstance()
+
+            val cal = Calendar.getInstance().apply { timeInMillis = now }
             val startMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-            val endMin = (startMin + 2).coerceAtMost(24 * 60 - 1)
-            val todayKey = com.focusforge.app.scheduling.ActivityProgressCalculator.dateKey(now)
-            val isoDay = com.focusforge.app.scheduling.OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
-            timeBlockDao.insertBlock(
-                com.focusforge.app.data.local.entity.TimeBlockEntity(
-                    name = subject.ifBlank { "First 2m Deep Focus" },
-                    blockType = com.focusforge.app.scheduling.BlockType.DEEP_WORK.name,
-                    daysOfWeek = isoDay.toString(),
-                    startMinuteOfDay = startMin,
-                    endMinuteOfDay = endMin,
-                    specificDate = todayKey,
-                    isEnabled = true
+            val todayKey = ActivityProgressCalculator.dateKey(now)
+            val isoDay = OccurrenceEngine.calendarDayToIso(cal.get(Calendar.DAY_OF_WEEK))
+
+            val createdActivityId = if (plan.includeActivity && plan.activityName.isNotBlank()) {
+                activityDao.insertActivity(
+                    com.focusforge.app.data.local.entity.ActivityEntity(
+                        name = plan.activityName.trim(),
+                        goalType = plan.activityGoalType.name,
+                        goalValue = plan.activityGoalValue.coerceAtLeast(1),
+                        focusType = plan.timeBlockTypeName,
+                        createdAt = now,
+                        updatedAt = now
+                    )
                 )
-            )
+            } else {
+                null
+            }
+
+            val createdBlockId = if (plan.includeTimeBlock && plan.timeBlockTitle.isNotBlank()) {
+                val durationMin = plan.timeBlockDurationMinutes.coerceIn(1, 240)
+                val endMin = (startMin + durationMin).coerceAtMost(24 * 60 - 1)
+                timeBlockDao.insertBlock(
+                    com.focusforge.app.data.local.entity.TimeBlockEntity(
+                        name = plan.timeBlockTitle.trim(),
+                        blockType = plan.timeBlockTypeName,
+                        daysOfWeek = isoDay.toString(),
+                        startMinuteOfDay = startMin,
+                        endMinuteOfDay = endMin,
+                        specificDate = todayKey,
+                        activityId = createdActivityId,
+                        focusType = plan.timeBlockTypeName,
+                        isEnabled = true,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            } else {
+                null
+            }
+
+            if (plan.includeTask && plan.taskTitle.isNotBlank()) {
+                taskDao.insertTask(
+                    com.focusforge.app.data.local.entity.TaskEntity(
+                        title = plan.taskTitle.trim(),
+                        dueDate = todayKey,
+                        scheduledBlockId = createdBlockId,
+                        scheduledDate = if (createdBlockId != null) todayKey else null,
+                        activityId = createdActivityId,
+                        priority = plan.taskPriorityName,
+                        status = TaskStatus.OPEN.name,
+                        focusType = plan.timeBlockTypeName,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+            }
+
+            com.focusforge.app.widget.KoorVaalWidgetUpdater.refreshAll(appContext)
             userPreferencesRepository.setLastSeenGuideVersion(CURRENT_GUIDE_VERSION)
+            _dismissedUpdateGuide.value = true
             userPreferencesRepository.setOnboardingCompleted(true)
             _manualShowBotGuide.value = false
         }
@@ -739,9 +814,10 @@ class HomeViewModel @Inject constructor(
     }
 
     fun dismissBotGuide() {
-        _manualShowBotGuide.value = false
         viewModelScope.launch {
-            userPreferencesRepository.setOnboardingCompleted(true)
+            if (userPreferencesRepository.isOnboardingCompleted().first()) {
+                _manualShowBotGuide.value = false
+            }
         }
     }
 
@@ -1206,6 +1282,7 @@ class HomeViewModel @Inject constructor(
 
     private data class ScheduleBundle(
         val isManual: Boolean?,
+        val dismissedUpdateGuide: Boolean,
         val activeBlock: ResolvedBlock?,
         val nextBlock: ResolvedBlock?,
         val nextStartMillis: Long?

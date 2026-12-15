@@ -1194,17 +1194,16 @@ fun HomeScreen(
         ForgeBotGuideDialog(
             initialUserName = uiState.userName,
             initialUserRole = uiState.userRole,
+            isMandatoryOnboarding = !uiState.isOnboardingCompleted,
             topFrequentApps = uiState.topFrequentApps,
             onRefreshScreenTime = viewModel::refreshScreenTime,
             onSaveUserName = viewModel::saveUserName,
             onSaveUserRole = viewModel::saveUserRole,
             onSaveCurrentWorking = viewModel::saveCurrentWorking,
             onSaveUserGoal = viewModel::saveUserGoal,
-            onStartTwoMinuteQuest = viewModel::startOnboardingTwoMinuteQuest,
-            onCompleteOnboarding = viewModel::completeOnboarding,
+            onLaunchStarterPlan = viewModel::completeOnboardingWithStarterPlan,
             onDismiss = viewModel::dismissBotGuide,
-            onNavigateToTimer = onNavigateToTimer,
-            onNavigateToSchedule = onNavigateToSchedule
+            onNavigateToTimer = onNavigateToTimer
         )
     }
 
